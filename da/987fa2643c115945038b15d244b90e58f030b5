@@ -1,0 +1,24 @@
+src/token_usage/codex.rs
+  s_4a324c4d58670e::t_6bf2056ce1c4e2 182-202,208,1130-1157,1168-1177,1195-1198
+  s_4a324c4d58670e::t_32f48b08117e2a 156,160,164,168,172,176,180,1158,1160-1167,1178-1180,1182-1194,1199-1202
+  s_4a324c4d58670e::t_d2a693e19cb5ca 1159,1181
+  s_4a324c4d58670e::t_d09fc9640f8088 149-155,157-159,161-163,165-167,169-171,173-175,177-179,181
+docs/token-usage-events-spec.md
+  s_4a324c4d58670e::t_539b856b539806 224-227
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "da987fa2643c115945038b15d244b90e58f030b5",
+  "prompts": {},
+  "sessions": {
+    "s_4a324c4d58670e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a250d0-6ae0-7081-8a60-86cc6c62511f",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Florian BRUNIAUX <florian@bruniaux.com>"
+    }
+  }
+}
