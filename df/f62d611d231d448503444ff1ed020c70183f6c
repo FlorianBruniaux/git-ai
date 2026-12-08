@@ -1,0 +1,103 @@
+.agents/skills/git-ai-change/SKILL.md
+  s_2b7855c3331af5::t_389c74a5ebec13 1-28
+.agents/skills/git-ai-change/evals/scenarios.json
+  s_2b7855c3331af5::t_55021f4bd4ddef 1-17
+.agents/skills/git-ai-change/references/rust.md
+  s_2b7855c3331af5::t_71c1153297525b 1-14
+.agents/skills/git-ai-review/SKILL.md
+  s_2b7855c3331af5::t_3cbd4f278312c4 1-24
+.agents/skills/git-ai-review/evals/scenarios.json
+  s_2b7855c3331af5::t_c556fe9381e696 1-17
+.agents/skills/git-ai-review/references/review-output.md
+  s_2b7855c3331af5::t_1bc895e83e2385 1-12
+.agents/skills/git-ai-validate/SKILL.md
+  s_2b7855c3331af5::t_d12cebaf9207cf 1-25
+.agents/skills/git-ai-validate/evals/scenarios.json
+  s_2b7855c3331af5::t_e978195c1f2d07 1-17
+.agents/skills/git-ai-validate/references/evidence.md
+  s_2b7855c3331af5::t_e4ff3d506bea42 1-16
+.claude/agents/git-ai-rust-developer.md
+  s_2b7855c3331af5::t_3fe99a28309fc0 1-25
+.claude/agents/git-ai-rust-reviewer.md
+  s_2b7855c3331af5::t_cc2e70df98c3d8 1-26
+.claude/agents/git-ai-test-engineer.md
+  s_2b7855c3331af5::t_42547e9aedacb2 1-24
+.claude/skills/git-ai-change/SKILL.md
+  s_2b7855c3331af5::t_abca9ce7a0c2fb 1-28
+.claude/skills/git-ai-change/evals/scenarios.json
+  s_2b7855c3331af5::t_6a5f7f65e891af 1-17
+.claude/skills/git-ai-change/references/rust.md
+  s_2b7855c3331af5::t_5172c4676b4366 1-14
+.claude/skills/git-ai-review/SKILL.md
+  s_2b7855c3331af5::t_8a85e14fc76987 1-24
+.claude/skills/git-ai-review/evals/scenarios.json
+  s_2b7855c3331af5::t_34843c7807502c 1-17
+.claude/skills/git-ai-review/references/review-output.md
+  s_2b7855c3331af5::t_f98c7144a9a641 1-12
+.claude/skills/git-ai-validate/SKILL.md
+  s_2b7855c3331af5::t_263ee72a4f7eaf 1-25
+.claude/skills/git-ai-validate/evals/scenarios.json
+  s_2b7855c3331af5::t_6648633be4612c 1-17
+.claude/skills/git-ai-validate/references/evidence.md
+  s_2b7855c3331af5::t_3496de132a5e57 1-16
+.codex/agents/git-ai-rust-developer.toml
+  s_2b7855c3331af5::t_ac5176ce7a67de 1-5
+.codex/agents/git-ai-rust-reviewer.toml
+  s_2b7855c3331af5::t_06220f85a9f3a8 1-5
+.codex/agents/git-ai-test-engineer.toml
+  s_2b7855c3331af5::t_8dd1d5a3804a09 1-5
+.codex/config.toml
+  s_2b7855c3331af5::t_f56fe90552adbe 1-4
+.harness-generated.json
+  s_2b7855c3331af5::t_336af3e8aafdc2 1-45
+docs/superpowers/plans/2026-12-08-agent-harness.md
+  s_2b7855c3331af5::t_62eebdc6ad7faf 1-76
+docs/superpowers/specs/2026-12-08-agent-harness-design.md
+  s_2b7855c3331af5::t_d110be1b6dfa27 1-39
+harness/agents/git-ai-rust-developer.md
+  s_2b7855c3331af5::t_268db72827f3a4 1-12
+harness/agents/git-ai-rust-reviewer.md
+  s_2b7855c3331af5::t_38d4537e19c702 1-14
+harness/agents/git-ai-test-engineer.md
+  s_2b7855c3331af5::t_73472f37a7b1be 1-12
+harness/manifest.json
+  s_2b7855c3331af5::t_3374c28a0ab17d 1-13
+harness/skills/git-ai-change/SKILL.md
+  s_2b7855c3331af5::t_77984a773512f4 1-28
+harness/skills/git-ai-change/evals/scenarios.json
+  s_2b7855c3331af5::t_e7398959c0aaf9 1-17
+harness/skills/git-ai-change/references/rust.md
+  s_2b7855c3331af5::t_f18078ba9efcfe 1-14
+harness/skills/git-ai-review/SKILL.md
+  s_2b7855c3331af5::t_d07b6016f43eab 1-24
+harness/skills/git-ai-review/evals/scenarios.json
+  s_2b7855c3331af5::t_528b31d135f1f5 1-17
+harness/skills/git-ai-review/references/review-output.md
+  s_2b7855c3331af5::t_1b8d7572e2effa 1-12
+harness/skills/git-ai-validate/SKILL.md
+  s_2b7855c3331af5::t_a5551ea4c01886 1-25
+harness/skills/git-ai-validate/evals/scenarios.json
+  s_2b7855c3331af5::t_aae32415bf9546 1-17
+harness/skills/git-ai-validate/references/evidence.md
+  s_2b7855c3331af5::t_d6b4e0921c1dce 1-16
+scripts/sync-ai.py
+  s_2b7855c3331af5::t_085571d1f07694 1-234
+scripts/tests/test_agent_harness.py
+  s_2b7855c3331af5::t_586a200d6b8ea6 1-128
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "dff62d611d231d448503444ff1ed020c70183f6c",
+  "prompts": {},
+  "sessions": {
+    "s_2b7855c3331af5": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24f48-ea12-7042-964d-3cd7cbe588e9",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Florian BRUNIAUX <florian@bruniaux.com>"
+    }
+  }
+}
