@@ -1,0 +1,21 @@
+scripts/contribution_preflight.py
+  s_2b7855c3331af5::t_76f1636d86833d 128-136
+scripts/tests/test_contribution_preflight.py
+  s_2b7855c3331af5::t_750bf6f7e7db14 67-68,73-80,134
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "82cb303915b829af6e7e4eb51413dc672de15a2f",
+  "prompts": {},
+  "sessions": {
+    "s_2b7855c3331af5": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24f48-ea12-7042-964d-3cd7cbe588e9",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Florian BRUNIAUX <florian@bruniaux.com>"
+    }
+  }
+}
