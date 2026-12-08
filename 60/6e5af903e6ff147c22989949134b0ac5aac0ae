@@ -1,0 +1,25 @@
+docs/agent-harness-evidence.md
+  s_1061bd99b6cd88::t_0e4f5012146e14 56-61
+docs/agent-harness.md
+  s_1061bd99b6cd88::t_d20c5258521646 146-150
+scripts/contribution_preflight.py
+  s_1061bd99b6cd88::t_2d45772012db9d 28,126-130
+scripts/tests/test_contribution_preflight.py
+  s_1061bd99b6cd88::t_df9a05fb432085 66-70,73,112-129
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "606e5af903e6ff147c22989949134b0ac5aac0ae",
+  "prompts": {},
+  "sessions": {
+    "s_1061bd99b6cd88": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a11fd9-f76a-79f3-aff4-452ef5fb952c",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Florian BRUNIAUX <florian@bruniaux.com>"
+    }
+  }
+}
