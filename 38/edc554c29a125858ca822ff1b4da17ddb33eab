@@ -1,0 +1,31 @@
+docs/agent-harness-evidence.md
+  s_1061bd99b6cd88::t_6fb8949fb2ad9e 48-55
+docs/agent-harness.md
+  s_1061bd99b6cd88::t_b858870fdd6966 146-155
+harness/evals/fixtures/evidence-b.rs
+  s_1061bd99b6cd88::t_3529b02524dbdf 4-14
+scripts/harness_eval.py
+  s_1061bd99b6cd88::t_125b2b6b68b893 93-95,131-134,153-154,158-165,175,183-198,205-208,223-226,229
+scripts/sync-ai.py
+  s_1061bd99b6cd88::t_727051b7fc1895 18,29-31,34-35,39-40,157-158
+scripts/tests/test_agent_harness.py
+  s_1061bd99b6cd88::t_8100777875bcfb 69-93
+scripts/tests/test_harness_eval.py
+  s_1061bd99b6cd88::t_4d7df5a9a12697 9,24-78,152-153,176-177,190-193
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "38edc554c29a125858ca822ff1b4da17ddb33eab",
+  "prompts": {},
+  "sessions": {
+    "s_1061bd99b6cd88": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a11fd9-f76a-79f3-aff4-452ef5fb952c",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Florian BRUNIAUX <florian@bruniaux.com>"
+    }
+  }
+}
