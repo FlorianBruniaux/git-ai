@@ -1,0 +1,65 @@
+.agents/skills/git-ai-change/SKILL.md
+  s_1061bd99b6cd88::t_9d4c31ebb1199a 3
+.agents/skills/git-ai-review/SKILL.md
+  s_1061bd99b6cd88::t_4462ca0156e2b6 3
+.agents/skills/git-ai-validate/SKILL.md
+  s_1061bd99b6cd88::t_a7151ca4f435d1 3
+.claude/skills/git-ai-change/SKILL.md
+  s_1061bd99b6cd88::t_d06caf274c0b48 3
+.claude/skills/git-ai-review/SKILL.md
+  s_1061bd99b6cd88::t_14d657a759c92f 3
+.claude/skills/git-ai-validate/SKILL.md
+  s_1061bd99b6cd88::t_854005790b6445 3
+.codex/config.toml
+  s_1061bd99b6cd88::t_0722bbdbb989ad 5-16
+.github/workflows/agent-harness.yml
+  s_1061bd99b6cd88::t_a1ec6d681fa81e 1-42
+.harness-generated.json
+  s_1061bd99b6cd88::t_3fab6f895d1ec8 3,6,9,15,18,21,27,34,37,40
+docs/agent-harness.md
+  s_1061bd99b6cd88::t_9a7991f3fe87e6 1-154
+harness/evals/cases.json
+  s_1061bd99b6cd88::t_66616ade4e1cbf 1-12
+harness/evals/fixtures/counter-a.rs
+  s_1061bd99b6cd88::t_8356b991e2652e 1-5
+harness/evals/fixtures/counter-b.rs
+  s_1061bd99b6cd88::t_fb049ab35c3713 1-6
+harness/evals/fixtures/evidence-a.rs
+  s_1061bd99b6cd88::t_e62b5bc5a23d94 1-4
+harness/evals/fixtures/evidence-b.rs
+  s_1061bd99b6cd88::t_21c17d68e4cc91 1-6
+harness/evals/fixtures/repository-a.rs
+  s_1061bd99b6cd88::t_d7903fe94c4e39 1-11
+harness/evals/fixtures/repository-b.rs
+  s_1061bd99b6cd88::t_c9e75eb4b26eb1 1-11
+harness/skills/git-ai-change/SKILL.md
+  s_1061bd99b6cd88::t_e9508690497209 3
+harness/skills/git-ai-review/SKILL.md
+  s_1061bd99b6cd88::t_0ca4b86f0e2a1d 3
+harness/skills/git-ai-validate/SKILL.md
+  s_1061bd99b6cd88::t_62632a87ea7e4d 3
+scripts/harness_eval.py
+  s_1061bd99b6cd88::t_71e3604dcb1e3b 1-239
+scripts/sync-ai.py
+  s_1061bd99b6cd88::t_bf59b1879eaa17 172-176
+scripts/tests/test_agent_harness.py
+  s_1061bd99b6cd88::t_f9f4c41d379f06 55-56
+scripts/tests/test_harness_eval.py
+  s_1061bd99b6cd88::t_50351a1874a127 1-113
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "d6f235d8f482cf59691b065ed9e84395b45f4b2a",
+  "prompts": {},
+  "sessions": {
+    "s_1061bd99b6cd88": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a11fd9-f76a-79f3-aff4-452ef5fb952c",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Florian BRUNIAUX <florian@bruniaux.com>"
+    }
+  }
+}
