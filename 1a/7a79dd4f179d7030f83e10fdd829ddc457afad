@@ -1,0 +1,35 @@
+.claude/agents/git-ai-rust-reviewer.md
+  s_1061bd99b6cd88::t_d9d36d4189407f 22-24
+.codex/agents/git-ai-rust-reviewer.toml
+  s_1061bd99b6cd88::t_ddd3e73bfdde12 4
+.harness-generated.json
+  s_1061bd99b6cd88::t_921c3f0e644b23 13,25,31
+docs/agent-harness.md
+  s_1061bd99b6cd88::t_34030b2b0453a2 102-103,106,127-143,147,150,153-160,167,172,177-181,188,194-195
+harness/agents/git-ai-rust-reviewer.md
+  s_1061bd99b6cd88::t_f37767b877e69d 15-17
+scripts/harness_eval.py
+  s_1061bd99b6cd88::t_743871fa9b5634 127
+scripts/harness_native.py
+  s_1061bd99b6cd88::t_405e95daa8575a 163-266,348,356,359,363-364,372-373
+scripts/native_qualification.py
+  s_1061bd99b6cd88::t_3f3fd89cdcb567 130-192,254-257,262,282-285,288-289,305,313,315,323,327,340
+scripts/tests/test_codex_native_boundary.py
+  s_1061bd99b6cd88::t_31810d475e0992 1-133
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "1a7a79dd4f179d7030f83e10fdd829ddc457afad",
+  "prompts": {},
+  "sessions": {
+    "s_1061bd99b6cd88": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a11fd9-f76a-79f3-aff4-452ef5fb952c",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Florian BRUNIAUX <florian@bruniaux.com>"
+    }
+  }
+}
