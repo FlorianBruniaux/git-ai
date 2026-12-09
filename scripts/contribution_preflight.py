@@ -26,6 +26,7 @@ HARNESS_FILES = ('scripts/contribution_preflight.py',
 SUMMARY = re.compile(r'test result: ok\. (\d+) passed; 0 failed; \d+ ignored; '
                      r'\d+ measured; \d+ filtered out; finished in \d+(?:\.\d+)?s\r?\n')
 
+ANSI_SGR = re.compile(r'\x1b\[[0-9;]*m')
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
@@ -75,7 +76,8 @@ def snapshot(repo):
                 if (not target.is_relative_to(repo) or not target.is_file() or
                         os.fsencode(target.relative_to(repo)) not in visible):
                     raise ValueError('symlink target is outside visible regular working files')
-                value = ['symlink', digest(os.fsencode(os.readlink(path)))]
+                value = ['symlink', digest(os.fsencode(os.readlink(path))),
+                         os.fsencode(target.relative_to(repo)).hex()]
             elif stat.S_ISREG(info.st_mode):
                 value = ['file', stat.S_IMODE(info.st_mode), file_digest(path)]
             else:
@@ -88,19 +90,31 @@ def snapshot(repo):
             'git_config': digest(config)}
 
 
+def executable(command, repo):
+    search_path = os.pathsep.join(str((repo / part).resolve()) for part in os.get_exec_path())
+    if os.sep in command and not os.path.isabs(command):
+        command = str(repo / command)
+    path = shutil.which(command, path=search_path)
+    if not path:
+        raise ValueError('missing selected prerequisite')
+    return str(Path(path).absolute())
+
+
 def prerequisites(task, repo):
     result = {'python': platform.python_version(), 'platform': platform.platform()}
-    search_path = os.pathsep.join(str((repo / part).resolve()) for part in os.get_exec_path())
     for name, command in (('task', task), ('git', 'git'), ('cargo', 'cargo'), ('rustc', 'rustc')):
-        if os.sep in command and not os.path.isabs(command):
-            command = str(repo / command)
-        path = shutil.which(command, path=search_path)
-        if not path:
-            raise ValueError('missing prerequisite: ' + name)
+        path = executable(command, repo)
         version = subprocess.check_output([path, '--version'], stderr=subprocess.STDOUT,
                                           timeout=30, cwd=repo).decode().strip()
         result[name] = {'path': str(Path(path).absolute()), 'version': version,
                         'sha256': file_digest(Path(path))}
+    # Cargo dispatches these separately; the rustup proxy alone does not identify
+    # the selected toolchain's formatter/linter or prove they remain installed.
+    for component in ('fmt', 'clippy'):
+        command = [result['cargo']['path'], component, '--version']
+        version = subprocess.check_output(command, stderr=subprocess.STDOUT,
+                                          timeout=30, cwd=repo).decode().strip()
+        result[component] = {'command': command, 'version': version}
     return result
 
 
@@ -122,8 +136,11 @@ def log_evidence(log, is_test):
     if len(data) > MAX_LOG_BYTES:
         raise ValueError('log exceeds output limit')
     result = {'status': 'passed', 'sha256': digest(data)}
-    output = data.decode(errors='replace')
-    if re.search(r'(?i)\btruncat(?:ed|ion)\b', output):
+    # Match displayed diagnostic text but retain the raw-byte digest.
+    output = ANSI_SGR.sub('', data.decode(errors='replace'))
+    # Match diagnostic lines, not filter names in Task echoes or Rust test names.
+    if re.search(r'(?im)^(?:warning:\s*)?(?:output\s+(?:(?:was|is|has been)\s+)?'
+                 r'truncated\b|truncated\s+output\b|output\s+truncation\b)', output):
         result.update(status='unknown', reason='output reports truncation')
     if is_test:
         summaries = [SUMMARY.fullmatch(line) for line in output.splitlines(keepends=True)
@@ -188,7 +205,7 @@ def execute(command, repo, directory, number, timeout):
     return result
 
 
-def verify(report_path, repo):
+def verify(report_path, repo, task, test_filters=None):
     report = json.loads(report_path.read_text())
     if report['schema'] != VERSION or report['status'] != 'passed':
         raise ValueError('report is not a passing report of this schema')
@@ -196,9 +213,15 @@ def verify(report_path, repo):
         raise ValueError('repository or harness changed')
     if report['before'] != report['after'] or snapshot(repo) != report['after']:
         raise ValueError('Git inputs changed')
-    if prerequisites(report['task'], repo) != report['prerequisites']:
+    # Only the caller/PATH can select a program. Never execute a report path.
+    selected_task = executable(task, repo)
+    if selected_task != report['task']:
+        raise ValueError('report does not match the caller-selected Task executable')
+    if test_filters is not None and test_filters != report['test_filters']:
+        raise ValueError('report does not match the requested test scope')
+    if prerequisites(selected_task, repo) != report['prerequisites']:
         raise ValueError('prerequisites changed')
-    expected = plan(report['task'], report['test_filters'])
+    expected = plan(selected_task, report['test_filters'])
     if [step['command'] for step in report['steps']] != expected:
         raise ValueError('required steps omitted or changed')
     for step in report['steps']:
@@ -215,6 +238,7 @@ def verify(report_path, repo):
     # A second snapshot detects changes during revalidation too.
     if snapshot(repo) != report['after']:
         raise ValueError('Git inputs changed during revalidation')
+    return report['test_filters']
 
 
 def run(args, repo):
@@ -277,8 +301,8 @@ def run(args, repo):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--repo', '--root', required=True, type=Path, help='explicit target checkout')
-    parser.add_argument('--task', default='task', help='Task executable (default: PATH)')
-    parser.add_argument('--test-filter', action='append', default=[], help='repeat for focused task test scopes')
+    parser.add_argument('--task', default='task', help='caller-trusted Task executable in both modes (default: PATH)')
+    parser.add_argument('--test-filter', action='append', default=[], help='focused test scopes; in verify mode these must match the report')
     parser.add_argument('--timeout', type=float, default=3600, help='deadline per command in seconds')
     parser.add_argument('--output-dir', type=Path, help='external output directory (default: worktree Git directory)')
     parser.add_argument('--verify', type=Path, help='revalidate an existing report without running checks')
@@ -295,8 +319,9 @@ def main():
         if Path(git(repo, 'rev-parse', '--show-toplevel').decode().strip()).resolve() != repo:
             raise ValueError('--repo must name the checkout root')
         if args.verify:
-            verify(args.verify.resolve(), repo)
-            print('Report still matches the checked inputs')
+            filters = verify(args.verify.resolve(), repo, args.task, args.test_filter or None)
+            scope = json.dumps(filters) if filters else 'full suite'
+            print('Report still matches the checked inputs (scope: ' + scope + ')')
             return 0
         return run(args, repo)
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
