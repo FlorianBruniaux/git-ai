@@ -1,0 +1,33 @@
+Taskfile.yml
+  s_dc6392d3b94f66::t_e368c71cf5f64b 58
+docs/contribution-preflight.md
+  s_dc6392d3b94f66::t_0fcbc496bdbbce 5,13,20,22,26,28
+scripts/contribution_preflight.py
+  s_1061bd99b6cd88::t_60a33a69492bee 29,79-80,93-102,106,111-117,139-143,208,216-222,224,241,304-305,322-324
+scripts/tests/test_contribution_preflight.py
+  s_1061bd99b6cd88::t_9760be3a5af835 304-413
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "b625c0bd4a494a90782a49d79b2e8d44df02d967",
+  "prompts": {},
+  "sessions": {
+    "s_1061bd99b6cd88": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a11fd9-f76a-79f3-aff4-452ef5fb952c",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Florian BRUNIAUX <florian@bruniaux.com>"
+    },
+    "s_dc6392d3b94f66": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1a1bc-ea0d-7351-8156-4940e70bb104",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Florian BRUNIAUX <florian@bruniaux.com>"
+    }
+  }
+}
