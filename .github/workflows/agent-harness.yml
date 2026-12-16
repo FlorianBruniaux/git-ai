@@ -14,6 +14,7 @@ on:
       - 'scripts/harness_native.py'
       - 'scripts/native_qualification.py'
       - 'scripts/contribution_preflight.py'
+      - 'scripts/local_traceability/**'
       - 'scripts/tests/**'
       - '.github/workflows/agent-harness.yml'
   workflow_dispatch:

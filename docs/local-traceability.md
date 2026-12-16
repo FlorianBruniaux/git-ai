@@ -1,0 +1,191 @@
+# Local traceability pilot
+
+This optional Python CLI joins existing Git AI usage records, native session
+identities, authorship notes, PR snapshots and test receipts. It is a local
+metadata ledger, separate from the daemon and dashboard caches. It installs
+nothing, changes no hooks and starts no Claude/Codex clients. It has no network
+adapter. No BPI configuration or data is part of this pilot.
+
+Python 3.9+ supports the CLI; the complete contributor harness requires Python
+3.11+, Task and rustc. No additional Python package is required. This pilot is
+qualified on macOS, with synthetic tests also intended for the existing Linux
+harness job. Native Windows behavior is not claimed.
+
+## Commands
+
+Run from the checkout root. Select a personal repository and a source profile
+explicitly. The following is an example, with `REPO` set to your chosen checkout:
+
+```sh
+umask 077
+TRACE_WORK=$(mktemp -d /private/tmp/git-ai-trace.XXXXXX)
+python3 -B scripts/local_traceability/pilot.py collect \
+  --ledger "$TRACE_WORK/ledger.sqlite" \
+  --source-db "$HOME/.git-ai/internal/token-usage-db" \
+  --source-id mac-default --repo "$REPO"
+python3 -B scripts/local_traceability/pilot.py report \
+  --ledger "$TRACE_WORK/ledger.sqlite" --days 7
+```
+
+`collect` reads a SQLite transaction in `mode=ro` with `query_only=ON`. The
+qualified source schema is Git AI token database version 5. It reads no
+transcript database, credentials, prompts, source-file contents or free-form
+session error messages. Git notes are parsed transiently and projected onto
+tool, native session ID and reported model. Raw note bodies and authors are
+not stored. The source database itself may retain conversations elsewhere;
+this pilot neither changes that policy nor makes those copies disappear.
+
+`--session INTERNAL_ID` may be repeated to restrict the source scan. It selects
+Git AI's internal ID, not the native client UUID. `--since EPOCH_SECONDS` sets
+the import cutoff; the default is 30 days. `report --days 7|15|30` chooses the
+token window. `--as-of EPOCH_SECONDS` explicitly replays a historical window
+and sets `historical_replay=true`; it does not describe current consumption.
+Source discovery is never presented as a complete machine-wide inventory.
+
+The source identity is bound to the selected database's resolved path digest.
+Renaming that identity or pointing it at a different database is refused.
+A deliberate database relocation needs an explicit migration, not another
+alias that adds its counters. Separate source profiles can remain ambiguous
+when they expose the same tool/native session identity.
+
+## Git and identity boundaries
+
+Sessions retain source profile, tool, internal ID, native ID and parent where
+available. A native note ID joins only one exact tool/native session match.
+Missing and multiple matches remain unresolved and ambiguous. No timestamp,
+short alias or branch-name similarity creates a link.
+
+Repositories retain physical-family and exact normalized remote digests.
+Standard SSH/HTTPS forms normalize to the same host/path; non-default SSH
+ports remain distinct. Forks are not merged by substring. A session with
+multiple recorded repositories is marked as such. Notes and commit OIDs are
+observations, not authenticated provenance or proof of the model served.
+
+Git runs in fixed batches, never one spawn per commit. The collector disables
+trace2, hooks, fsmonitor, replacement objects, prompting and lazy fetching for
+its Git reads. It neither fetches notes nor changes history. Missing notes and
+malformed/unsupported metadata are distinct. Readable metadata does not attest
+that the full note's line attribution is valid. The selected notes ref and HEAD
+are checked for observed changes; concurrent changes between observations are
+not excluded by a writer lock.
+
+Defaults are 200 commits, 500,000 usage entries, 100,000 tracked-file rows,
+32 MiB subprocess output and 30 seconds per Git subprocess. Commit and entry
+caps can be explicitly raised to 2,000 and 1,000,000. SQLite has a 20-second
+query budget. An exceeded entry/byte/time cap refuses the import. A history
+sample cap is reported as `history_capped`, not silently called complete.
+
+## PR observations
+
+Supply independently retrieved GitHub REST snapshots using `import-pr`:
+
+```sh
+python3 -B scripts/local_traceability/pilot.py import-pr \
+  --ledger "$TRACE_WORK/ledger.sqlite" \
+  --pr-json /path/to/pr.json --commits-json /path/to/commits.json
+```
+
+The input is one PR response and its complete commits page, with fewer than
+100 commits. The adapter checks the advertised count and head membership;
+larger/paginated PRs are refused until pagination is implemented. It stores a
+strict projection, without descriptions, comments, authors or API tokens.
+The snapshots remain declarations observed at import, not authenticated live
+server readings. Synthetic normalized observations are explicitly marked.
+
+One session may contribute to several commits and PRs. Each PR shows the usage
+of its linked sessions, not an exact allocation of their tokens. Shared session
+usage is labeled. The ledger-wide total does not sum the PR totals. A changed
+PR head cannot inherit receipts for a different SHA. Remote status checks are
+not treated as proof that local tests executed.
+
+## Test evidence
+
+`record-test` is an explicit execution command, distinct from inert collection
+and import. Select an absolute trusted executable and follow the target
+repository's own test instructions. This example runs focused Git AI tests
+with an already selected Task binary:
+
+```sh
+python3 -B scripts/local_traceability/pilot.py record-test \
+  --ledger "$TRACE_WORK/ledger.sqlite" --repo "$REPO" \
+  --output-dir "$TRACE_WORK/test-attempt-1" --scope focused --timeout 600 \
+  -- /absolute/path/to/task test --force TEST_FILTER=codex \
+  'CARGO_TEST_ARGS=--locked --offline'
+python3 -B scripts/local_traceability/pilot.py verify-test \
+  --ledger "$TRACE_WORK/ledger.sqlite" --repo "$REPO" \
+  --receipt "$TRACE_WORK/test-attempt-1/receipt.json"
+```
+
+The output directory must be new. Keep it outside tracked working files.
+The recorder reuses the contribution helper's snapshot and complete Rust test
+summary parser. It records before/after state, command/executable/log digests,
+exit code, test count, scope and whether the checkout was clean. It preserves
+failed and blocked attempts; a zero exit without nonzero complete Rust test
+summaries is unknown. A non-passing `record-test` exits 1. Collection/verification
+refusals exit 2. Scope is caller-declared and retained; a focused run is not
+full-suite evidence. This CLI currently does not parse Python test summaries.
+
+`verify-test` rechecks the selected receipt, current snapshot and complete log,
+without executing its recorded command. A changed log or code invalidates an
+existing receipt in the ledger. A worktree-only result cannot become evidence
+for the clean commit alone. Within each command/scope, the latest observed
+attempt supersedes the earlier one for the summary; all attempts remain visible.
+Results are observations at execution/import/verification time, not continuous
+checks or a merge authorization. Toolchain version strings are not re-probed.
+
+Existing contribution preflight receipts can be imported with `import-preflight
+--ledger PATH --report PATH --repo PATH --task ABSOLUTE_TASK`. The owning helper
+checks snapshots, command plans and complete log digests. The adapter neutralizes
+fsmonitor and checks selected executable hashes without executing version probes,
+Cargo aliases or rustup. Historical version strings are retained as declarations,
+not independently revalidated live versions. Unavailable or changed tools,
+stale inputs and receipts changing during verification are refused.
+
+## Counters, persistence and limits
+
+Counters retain input, output, cache read, cache write and total separately.
+Subcategories are checked but not added a second time. Revisions replace the
+current charge and retain prior projections for audit. Null remains unknown;
+negative or non-integral counters are refused. Recorded Codex cache-write zeros
+are not independently qualified and must not be interpreted as measured absence
+of writes. No invoice, subscription-quota or productivity claim is made.
+
+The ledger uses a versioned SQLite schema and mode 0600. It keeps metadata and
+counter revisions; it has no automatic purge. A source scan that no longer sees
+an imported entry reports a coverage gap instead of deleting historical usage
+or publishing fresh zero. Imports are atomic after source observations succeed.
+A failed observation leaves prior facts and timestamps intact. Interrupted
+initial creation can leave an empty/invalid ledger that must not be called a
+successful import. The source database and personal repositories are not edited
+by `collect`, `report`, `import-pr`, `import-preflight` or `verify-test`.
+
+JSON reports include session IDs and usage metadata. They remain private local
+artifacts, not ready-made team exports. Exact source paths and free-form API
+payloads are not copied into them, but identifiers and models are still usage
+data. The ledger is locally mutable; digests establish consistency, not origin
+authentication. Local models, other machines and native Copilot coverage remain
+outside this pilot. Historical gaps cannot be reconstructed from missing logs.
+
+## Regression and native qualification
+
+```sh
+PREFLIGHT_TEST_TASK=/absolute/path/to/task \
+  python3.11 -B -m unittest discover -s scripts/tests \
+  -p test_local_traceability.py -v
+python3.11 -B scripts/sync-ai.py --check
+```
+
+Tests use disposable real Git repositories, SQLite fixtures and real small Rust
+test binaries. They cover joins, namespaces, replay, corrections, unknowns,
+shared sessions, caps, subprocess deadlock/timeout, private projections,
+code/log drift, fsmonitor suppression and complete PR snapshots. Existing
+harness tests and offline controls remain separate evidence.
+
+Native qualification reads existing Claude/Codex session counters and notes,
+joins their real PR snapshots, and executes tests on their exact clean commits.
+For an older session, retain the explicit historical window. This demonstrates
+the replay chain; it does not establish that today's clients still emit every
+required event. A fresh capture canary and model/provider assertions require a
+separate observation. Raw snapshots, counters, receipts and test logs stay out
+of Git. A local qualification report must name versions, scope, failed attempts
+and remaining unknowns before adapting the contract to another environment.
