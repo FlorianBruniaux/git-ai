@@ -168,6 +168,25 @@ def git_read(repo, args, git='/usr/bin/git', data=b''):
                    input_data=data, env=git_env())
 
 
+def repository_paths(repo, git='/usr/bin/git'):
+    raw=git_read(repo,['rev-parse','--path-format=absolute','--git-common-dir','--show-toplevel'],git)
+    paths=raw.splitlines()
+    if len(paths)!=2:
+        raise Refusal('repository paths with line separators are unsupported')
+    common,worktree=[Path(os.fsdecode(p)).resolve() for p in paths]
+    if not common.is_absolute() or not worktree.is_absolute():
+        raise Refusal('absolute repository identities required')
+    return common,worktree
+
+
+def commit_is_clean(repo):
+    # Status alone can hide a modified file through either of these index flags.
+    entries=git_read(repo,['ls-files','-v','-z']).split(b'\0')
+    if any(entry and (entry[:1].islower() or entry[:1]==b'S') for entry in entries):
+        return False
+    return not git_read(repo,['status','--porcelain=v1','--untracked-files=normal'])
+
+
 def read_notes(repo, git, max_commits):
     if type(max_commits) is not int or not 1 <= max_commits <= 2000:
         raise Refusal('commit cap must be 1..2000')
@@ -175,8 +194,8 @@ def read_notes(repo, git, max_commits):
     commits = [oid(x) for x in raw.decode('ascii').splitlines()]
     capped = len(commits) > max_commits
     commits = commits[:max_commits]
-    common = git_read(repo, ['rev-parse', '--git-common-dir'], git).decode().strip()
-    family = digest(os.fsencode(str((Path(repo) / common).resolve())))
+    common,worktree=repository_paths(repo,git)
+    family = digest(os.fsencode(str(common)))
     remotes = git_read(repo, ['config', '--local', '--null', '--list'], git)
     keys = set()
     for line in remotes.split(b'\0'):
@@ -240,7 +259,8 @@ def read_notes(repo, git, max_commits):
         raise Refusal('notes changed during observation')
     if git_read(repo,['rev-parse','HEAD'],git).decode().strip() != commits[0]:
         raise Refusal('HEAD changed during observation')
-    return {'family': family, 'remotes': sorted(keys), 'head': commits[0],
+    return {'family': family, 'worktree':digest(os.fsencode(str(worktree))),
+            'remotes': sorted(keys), 'head': commits[0],
             'history_capped': capped, 'commits': results}
 
 
@@ -384,6 +404,16 @@ def collect(ledger, source_db, source_id, repo, git='/usr/bin/git', selected=(),
                 raise Refusal('source identity cannot be rebound to another database')
             if row[0] != source_id and old_identity == fingerprint:
                 raise Refusal('database already registered under another source identity')
+        # A copied DB has a different path but the same sessions. Source labels
+        # are not evidence of independence and must not make these charges add.
+        native={(s['tool'],s['native_id']) for s in sessions if s['native_id']}
+        internal={(s['tool'],s['internal_id']) for s in sessions}
+        for (payload,) in c.execute("SELECT payload FROM facts WHERE kind='session'"):
+            previous=strict_json(payload)
+            if previous['source']!=source_id and (
+                    (previous['tool'],previous['native_id']) in native or
+                    (previous['tool'],previous['internal_id']) in internal):
+                raise Refusal('overlapping source sessions require explicit reconciliation')
         for s in sessions:
             put(c, 'session', digest([source_id,s['tool'],s['internal_id']]), s, now)
         for e in entries:
@@ -393,7 +423,7 @@ def collect(ledger, source_db, source_id, repo, git='/usr/bin/git', selected=(),
         for commit in notes['commits']:
             put(c, 'commit', digest([notes['family'],commit['commit']]),
                 dict(commit,family=notes['family'],remotes=notes['remotes']), now)
-        put(c, 'repository', notes['family'], {k:v for k,v in notes.items() if k != 'commits'}, now)
+        put(c, 'repository', notes['worktree'], {k:v for k,v in notes.items() if k != 'commits'}, now)
         put(c, 'source', source_id, {'source':source_id,'since':since,
                                     'database_identity':fingerprint,'batch':batch,
                                     'selected_sessions':list(selected), 'entries_observed':len(entries),
@@ -499,7 +529,7 @@ def import_preflight(ledger, path, repo, task):
         module.verify(Path(path).resolve(),Path(repo).resolve(),str(task))
     except (ValueError,OSError,subprocess.SubprocessError) as exc:
         raise Refusal('preflight evidence is stale, invalid or unavailable') from exc
-    clean=not git_read(repo,['status','--porcelain=v1','--untracked-files=normal'])
+    clean=commit_is_clean(repo)
     if Path(path).read_bytes()!=original:
         raise Refusal('receipt changed during verification')
     # Only metadata; complete logs remain private at their existing location.
@@ -509,7 +539,7 @@ def import_preflight(ledger, path, repo, task):
                'commit_clean':clean,'live_tool_versions_reexecuted':False,
                'command_digest':digest([s['command'] for s in data['steps']]),
                'verified_at_ns':time.time_ns(),
-               'repo_family':digest(os.fsencode(str((Path(repo)/git_read(repo,['rev-parse','--git-common-dir']).decode().strip()).resolve())))}
+               'repo_family':digest(os.fsencode(str(repository_paths(repo)[0])))}
     with ledger_write(ledger) as c:
         put(c,'validation',payload['receipt_digest'],payload,int(time.time()))
 
@@ -529,7 +559,7 @@ def record_test(ledger, repo, directory, command, scope='focused', timeout=300):
     directory.mkdir(mode=0o700,parents=False,exist_ok=False)
     module=preflight_module()
     before=module.snapshot(Path(repo).resolve())
-    clean_before=not git_read(repo,['status','--porcelain=v1','--untracked-files=normal'])
+    clean_before=commit_is_clean(repo)
     tool_digest=module.file_digest(executable)
     log=directory/'test.log'
     started=int(time.time())
@@ -544,10 +574,10 @@ def record_test(ledger, repo, directory, command, scope='focused', timeout=300):
     except Refusal:
         code,status,evidence=None,'blocked',{'tests_passed':0}
     after=module.snapshot(Path(repo).resolve())
-    clean_after=not git_read(repo,['status','--porcelain=v1','--untracked-files=normal'])
+    clean_after=commit_is_clean(repo)
     if status=='passed' and (before!=after or module.file_digest(executable)!=tool_digest):
         status='changed_during_test'
-    family=digest(os.fsencode(str((Path(repo)/git_read(repo,['rev-parse','--git-common-dir']).decode().strip()).resolve())))
+    family=digest(os.fsencode(str(repository_paths(repo)[0])))
     payload={'head':oid(before['head']),'repo_family':family,'snapshot':before,
              'snapshot_after':after,'scope':scope,'status':status,'exit_code':code,
              'commit_clean':clean_before and clean_after and before==after,
@@ -573,6 +603,30 @@ def verify_test(ledger, path, repo):
         raise Refusal('invalid explicit receipt file')
     original=path.read_bytes()
     payload=strict_json(original)
+    fields={'head','repo_family','snapshot','snapshot_after','scope','status','exit_code',
+            'commit_clean','tests_passed','command_digest','executable_digest','log_digest',
+            'started_at','ended_at','ended_at_ns','kind','live_tool_versions_reexecuted','receipt_digest'}
+    if not isinstance(payload,dict) or set(payload)!=fields:
+        raise Refusal('unexpected explicit receipt fields')
+    for snapshot in (payload['snapshot'],payload['snapshot_after']):
+        if not isinstance(snapshot,dict) or set(snapshot)!={'head','index','worktree','git_config'}:
+            raise Refusal('unexpected snapshot fields')
+        oid(snapshot['head'])
+        for name in ('index','worktree','git_config'):
+            if not isinstance(snapshot[name],str) or not re.fullmatch('[0-9a-f]{64}',snapshot[name]):
+                raise Refusal('invalid snapshot digest')
+    if oid(payload['head'])!=payload['snapshot']['head'] or payload['head']!=payload['snapshot_after']['head']:
+        raise Refusal('receipt HEAD contradicts tested snapshots')
+    for name in ('repo_family','command_digest','executable_digest','receipt_digest'):
+        if not isinstance(payload[name],str) or not re.fullmatch('[0-9a-f]{64}',payload[name]):
+            raise Refusal('invalid receipt digest')
+    for name in ('tests_passed','started_at','ended_at','ended_at_ns'):
+        integer(payload[name])
+    integer(payload['exit_code'],nullable=True)
+    if (payload['scope'] not in ('focused','full') or type(payload['commit_clean']) is not bool or
+            payload['live_tool_versions_reexecuted'] is not False or
+            payload['ended_at']<payload['started_at']):
+        raise Refusal('invalid explicit receipt metadata')
     key=payload.get('receipt_digest')
     unsigned={k:v for k,v in payload.items() if k!='receipt_digest'}
     if key!=digest(unsigned) or payload.get('kind')!='explicit_local_test':
@@ -583,7 +637,7 @@ def verify_test(ledger, path, repo):
             raise Refusal('receipt is not a stable passing run')
         if module.snapshot(Path(repo).resolve())!=payload['snapshot_after']:
             raise Refusal('tested code or configuration changed')
-        family=digest(os.fsencode(str((Path(repo)/git_read(repo,['rev-parse','--git-common-dir']).decode().strip()).resolve())))
+        family=digest(os.fsencode(str(repository_paths(repo)[0])))
         if family!=payload['repo_family']:
             raise Refusal('receipt belongs to another repository family')
         evidence=module.log_evidence(path.parent/'test.log',True)
@@ -592,6 +646,12 @@ def verify_test(ledger, path, repo):
             raise Refusal('test log changed or incomplete')
         if path.read_bytes()!=original:
             raise Refusal('receipt changed during verification')
+        if payload['exit_code']!=0 or not payload['tests_passed']:
+            raise Refusal('receipt lacks positive executed tests')
+        # A declaration in a mutable file cannot promote dirty code to a commit.
+        payload['commit_clean']=payload['commit_clean'] and commit_is_clean(repo)
+        if module.snapshot(Path(repo).resolve())!=payload['snapshot_after']:
+            raise Refusal('tested code changed during verification')
     except (Refusal,OSError,ValueError) as exc:
         with ledger_write(ledger) as c:
             old=c.execute("SELECT payload FROM facts WHERE kind='validation' AND key=?",(key,)).fetchone()
@@ -600,6 +660,7 @@ def verify_test(ledger, path, repo):
                 previous['status']='invalidated'
                 put(c,'validation',key,previous,int(time.time()))
         raise Refusal('test receipt no longer verifies') from exc
+    payload={name:payload[name] for name in fields}
     payload['verified_at_ns']=time.time_ns()
     with ledger_write(ledger) as c:
         put(c,'validation',key,payload,int(time.time()))

@@ -228,6 +228,37 @@ CREATE TABLE usage_entries(session_id TEXT,entry_key TEXT,model TEXT,bucket_ts I
             pilot.collect(self.ledger,other,'fixture-profile',self.repo)
         self.assertEqual(self.report()['tokens']['total'],100)
 
+    def test_copied_database_under_new_source_does_not_double_count(self):
+        self.collect()
+        other=self.root/'copied.sqlite'
+        shutil.copyfile(self.source,other)
+        with self.assertRaises(pilot.Refusal):
+            pilot.collect(self.ledger,other,'another-profile',self.repo)
+        self.assertEqual(self.report()['tokens']['total'],100)
+
+    def test_two_worktrees_remain_separate_observations_in_one_family(self):
+        self.collect()
+        other=self.root/'other-worktree'
+        self.git('worktree','add','-qb','other',str(other))
+        (other/'code.txt').write_text('second worktree\n')
+        self.git('add','code.txt',cwd=other)
+        self.git('commit','-qm','second',cwd=other)
+        pilot.collect(self.ledger,self.source,'fixture-profile',other)
+        repos=self.report()['repositories']
+        self.assertEqual(len(repos),2)
+        self.assertEqual(len({x['family'] for x in repos}),1)
+        self.assertEqual(len({x['worktree'] for x in repos}),2)
+
+    def test_rewritten_commit_does_not_inherit_missing_note(self):
+        self.collect()
+        self.git('commit','--amend','-qm','rewritten')
+        new=self.git('rev-parse','HEAD').decode().strip()
+        self.assertNotEqual(new,self.head)
+        self.collect()
+        co=next(x for x in self.report()['commits'] if x['commit']==new)
+        self.assertEqual(co['note_state'],'absent')
+        self.assertEqual(co['links'],[])
+
     def test_empty_pr_usage_is_unknown_not_confirmed_zero(self):
         self.collect()
         pilot.import_pr(self.ledger,pilot.pr_observation(1,'https://github.com/fixture/other',self.head,self.head,[self.head],synthetic=True))
@@ -383,12 +414,51 @@ tasks:
             pilot.verify_test(self.ledger,directory/'receipt.json',self.repo)
         self.assertEqual(self.report()['prs'][0]['validation_state'],'not_passed')
 
+    def test_explicit_receipt_cannot_claim_another_head(self):
+        receipt,task=self.preflight_receipt()
+        directory=self.root/'recorded-test'
+        pilot.record_test(self.ledger,self.repo,directory,[str(self.repo/'.git/fixture-tests')])
+        target=directory/'receipt.json'
+        payload=json.loads(target.read_text())
+        payload['head']='f'*40
+        payload['receipt_digest']=pilot.digest({k:v for k,v in payload.items() if k!='receipt_digest'})
+        target.write_text(json.dumps(payload))
+        with self.assertRaises(pilot.Refusal):
+            pilot.verify_test(self.ledger,target,self.repo)
+
+    def test_explicit_receipt_cannot_persist_private_extra_fields(self):
+        receipt,task=self.preflight_receipt()
+        directory=self.root/'recorded-test'
+        pilot.record_test(self.ledger,self.repo,directory,[str(self.repo/'.git/fixture-tests')])
+        target=directory/'receipt.json'
+        payload=json.loads(target.read_text())
+        payload['prompt']='PRIVATE_PROMPT'
+        payload['receipt_digest']=pilot.digest({k:v for k,v in payload.items() if k!='receipt_digest'})
+        target.write_text(json.dumps(payload))
+        with self.assertRaises(pilot.Refusal):
+            pilot.verify_test(self.ledger,target,self.repo)
+        self.assertNotIn(b'PRIVATE_',self.ledger.read_bytes())
+
     def test_zero_tests_is_not_a_passing_test_run(self):
         import sys
         self.collect()
         result=pilot.record_test(self.ledger,self.repo,self.root/'zero-tests',
                                  [sys.executable,'-c','print("no tests")'])
         self.assertEqual(result['status'],'unknown')
+
+    def test_index_flags_cannot_hide_a_dirty_worktree(self):
+        receipt,task=self.preflight_receipt()
+        command=[str(self.repo/'.git/fixture-tests')]
+        for flag,reset in [('--assume-unchanged','--no-assume-unchanged'),
+                           ('--skip-worktree','--no-skip-worktree')]:
+            with self.subTest(flag=flag):
+                self.git('update-index',flag,'code.txt')
+                (self.repo/'code.txt').write_text('hidden modified file\n')
+                result=pilot.record_test(self.ledger,self.repo,self.root/flag.lstrip('-'),command)
+                self.assertEqual(result['status'],'passed')
+                self.assertFalse(result['commit_clean'])
+                self.git('update-index',reset,'code.txt')
+                (self.repo/'code.txt').write_text('known fixture\n')
 
     def test_new_failure_replaces_previous_pass_for_same_command(self):
         receipt,task=self.preflight_receipt()

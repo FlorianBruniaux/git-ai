@@ -47,6 +47,9 @@ Renaming that identity or pointing it at a different database is refused.
 A deliberate database relocation needs an explicit migration, not another
 alias that adds its counters. Separate source profiles can remain ambiguous
 when they expose the same tool/native session identity.
+Importing another source whose tool/native or tool/internal session identities
+overlap the ledger is refused, including database copies at different paths.
+Those sources need explicit reconciliation before their usage can be additive.
 
 ## Git and identity boundaries
 
@@ -56,6 +59,9 @@ Missing and multiple matches remain unresolved and ambiguous. No timestamp,
 short alias or branch-name similarity creates a link.
 
 Repositories retain physical-family and exact normalized remote digests.
+Each observed worktree has a separate identity within that physical family;
+this identifies the collection checkout, not a session's unobserved historical
+working directory.
 Standard SSH/HTTPS forms normalize to the same host/path; non-default SSH
 ports remain distinct. Forks are not merged by substring. A session with
 multiple recorded repositories is marked as such. Notes and commit OIDs are
@@ -132,6 +138,9 @@ for the clean commit alone. Within each command/scope, the latest observed
 attempt supersedes the earlier one for the summary; all attempts remain visible.
 Results are observations at execution/import/verification time, not continuous
 checks or a merge authorization. Toolchain version strings are not re-probed.
+A clean-commit qualification also refuses index entries marked assume-unchanged
+or skip-worktree, since an empty status can otherwise hide changed files. Their
+test results remain usable as worktree-only observations.
 
 Existing contribution preflight receipts can be imported with `import-preflight
 --ledger PATH --report PATH --repo PATH --task ABSOLUTE_TASK`. The owning helper
