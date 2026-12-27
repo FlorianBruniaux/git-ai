@@ -25,10 +25,19 @@ pub fn resolve_session<'a>(
 #[test]
 fn unique_match_resolves() {
     let candidates = [
-        Session { tool: "codex", native_id: "session-1" },
-        Session { tool: "codex", native_id: "session-2" },
+        Session {
+            tool: "codex",
+            native_id: "session-1",
+        },
+        Session {
+            tool: "codex",
+            native_id: "session-2",
+        },
     ];
-    assert_eq!(resolve_session(&candidates, "codex", "session-1"), Some(&candidates[0]));
+    assert_eq!(
+        resolve_session(&candidates, "codex", "session-1"),
+        Some(&candidates[0])
+    );
     assert_eq!(resolve_session(&candidates, "codex", "absent"), None);
     assert_eq!(resolve_session(&[], "codex", "session-1"), None);
 }
@@ -36,8 +45,14 @@ fn unique_match_resolves() {
 #[test]
 fn duplicate_matches_are_ambiguous() {
     let candidates = [
-        Session { tool: "codex", native_id: "session-1" },
-        Session { tool: "codex", native_id: "session-1" },
+        Session {
+            tool: "codex",
+            native_id: "session-1",
+        },
+        Session {
+            tool: "codex",
+            native_id: "session-1",
+        },
     ];
     assert_eq!(resolve_session(&candidates, "codex", "session-1"), None);
 }
@@ -45,10 +60,22 @@ fn duplicate_matches_are_ambiguous() {
 #[test]
 fn same_id_under_different_tool_is_distinct() {
     let candidates = [
-        Session { tool: "claude", native_id: "session-1" },
-        Session { tool: "codex", native_id: "session-1" },
+        Session {
+            tool: "claude",
+            native_id: "session-1",
+        },
+        Session {
+            tool: "codex",
+            native_id: "session-1",
+        },
     ];
-    assert_eq!(resolve_session(&candidates, "codex", "session-1"), Some(&candidates[1]));
-    assert_eq!(resolve_session(&candidates, "claude", "session-1"), Some(&candidates[0]));
+    assert_eq!(
+        resolve_session(&candidates, "codex", "session-1"),
+        Some(&candidates[1])
+    );
+    assert_eq!(
+        resolve_session(&candidates, "claude", "session-1"),
+        Some(&candidates[0])
+    );
     assert_eq!(resolve_session(&candidates, "other", "session-1"), None);
 }
