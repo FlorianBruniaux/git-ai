@@ -295,3 +295,18 @@ with historical amounts preserved separately as `retained_recorded_tokens`.
 PR allocations receive the same uncertainty marker until source reconciliation.
 Raw conversations, free-form source errors and account credentials are not copied
 into the ledger. Test logs remain private at their existing receipt locations.
+
+### Harness-generated receipts
+
+The contribution preflight automatically records each actual Task test step
+through `record-test`'s owning-harness executor. The executor preserves Task's
+existing environment and output/deadline handling; it is an internal callable,
+never a command loaded from a receipt. Test output is copied with a bounded,
+regular-file read and checked against the preflight log digest.
+
+For declared projects only, the collector also derives the checkout's own Git
+administration directory and observes its standard contribution-preflight
+layout. There are at most 100 run entries, 210 entries per run and 100 discovered
+receipts per checkout per cycle. An exceeded cap remains a gap. This discovery
+shares the existing receipt verification batch and never executes tests. It
+requires no machine configuration change and does not enroll sibling worktrees.

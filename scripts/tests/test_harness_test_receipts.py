@@ -1,0 +1,135 @@
+"""Real Task/Rust/Git execution: one test run yields one verifiable receipt."""
+import importlib.util
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import unittest
+from unittest import mock
+
+import test_contribution_preflight as fixtures
+
+SCRIPTS = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(SCRIPTS))
+from local_traceability import automation, pilot
+
+
+class HarnessReceiptTests(unittest.TestCase):
+    git = fixtures.PreflightTests.git
+    run_preflight = fixtures.PreflightTests.run_preflight
+    report = fixtures.PreflightTests.report
+
+    def setUp(self):
+        fixtures.PreflightTests.setUp(self)
+        self.root = self.root.resolve()
+        self.repo = self.repo.resolve()
+        env_patch = mock.patch.dict(os.environ, self.env, clear=True)
+        env_patch.start()
+        self.addCleanup(env_patch.stop)
+        self.git('remote', 'add', 'origin', 'https://github.com/fixture/project.git')
+        source = self.repo / 'tiny.rs'
+        source.write_text('#[test] fn positive() { assert_eq!(2 + 2, 4); }\n#[test] fn negative() { assert!(false); }\n')
+        binary = self.repo / '.git' / 'tiny-tests'
+        subprocess.run([shutil.which('rustc'), '--test', str(source), '-o', str(binary)], check=True, capture_output=True)
+        (self.repo / 'invoke.py').write_text('''import pathlib,subprocess,sys
+p=pathlib.Path('.git/test-invocations')
+p.write_text(str(int(p.read_text())+1) if p.exists() else '1')
+sys.exit(subprocess.run(['.git/tiny-tests',*sys.argv[1:]]).returncode)
+''')
+        path = self.repo / 'Taskfile.yml'
+        path.write_text(path.read_text().replace('python3 fixture.py test {{.TEST_FILTER}} {{.SUBTASK_BINARY_ARGS}}', 'python3 invoke.py {{.TEST_FILTER}}'))
+        self.git('add', 'tiny.rs', 'invoke.py', 'Taskfile.yml')
+        self.git('commit', '-qm', 'real Rust tests')
+
+    def receipt(self, report_path, report):
+        step = next(s for s in report['steps'] if s['command'][1] == 'test')
+        info = step['test_receipt']
+        path = report_path.parent / info['path']
+        payload = json.loads(path.read_text())
+        self.assertEqual(payload['receipt_digest'], info['digest'])
+        self.assertEqual(payload['command_digest'], pilot.digest(step['command']))
+        self.assertEqual(payload['log_digest'], step['sha256'])
+        return path, payload
+
+    def test_preflight_records_its_single_actual_test_execution(self):
+        result = self.run_preflight('--test-filter', 'positive')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        path, report = self.report(result)
+        receipt, payload = self.receipt(path, report)
+        self.assertEqual((self.repo / '.git/test-invocations').read_text(), '1')
+        self.assertEqual(payload['status'], 'passed')
+        self.assertEqual(payload['scope'], 'focused')
+        self.assertTrue(payload['commit_clean'])
+        self.assertEqual(payload['tests_passed'], 1)
+        self.assertEqual(receipt.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(self.run_preflight('--verify', str(path)).returncode, 0)
+        self.assertEqual((self.repo / '.git/test-invocations').read_text(), '1')
+
+    def test_failure_and_zero_tests_still_have_nonpassing_receipts(self):
+        for test_filter, expected in [('negative', 'failed'), ('no-such-test', 'unknown')]:
+            with self.subTest(test_filter=test_filter):
+                result = self.run_preflight('--test-filter', test_filter)
+                self.assertNotEqual(result.returncode, 0)
+                path, report = self.report(result)
+                _, payload = self.receipt(path, report)
+                self.assertEqual(payload['status'], expected)
+                self.assertEqual(payload['tests_passed'], 0)
+
+    def test_each_scope_has_its_own_receipt_without_duplicate_runs(self):
+        result = self.run_preflight('--test-filter', 'positive', '--test-filter', 'positive')
+        path, report = self.report(result)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        steps = [x for x in report['steps'] if x['command'][1] == 'test']
+        self.assertEqual(len({x['test_receipt']['path'] for x in steps}), 2)
+        self.assertEqual((self.repo / '.git/test-invocations').read_text(), '2')
+
+    def test_mutated_receipt_or_copied_receipt_for_other_command_refuses_verify(self):
+        result = self.run_preflight('--test-filter', 'positive')
+        path, report = self.report(result)
+        receipt, payload = self.receipt(path, report)
+        payload['command_digest'] = 'f' * 64
+        payload['receipt_digest'] = pilot.digest({k: v for k, v in payload.items() if k != 'receipt_digest'})
+        receipt.write_text(json.dumps(payload))
+        report['steps'][-1]['test_receipt']['digest'] = payload['receipt_digest']
+        path.write_text(json.dumps(report))
+        self.assertNotEqual(self.run_preflight('--verify', str(path)).returncode, 0)
+        self.assertEqual((self.repo / '.git/test-invocations').read_text(), '1')
+
+    def test_collector_discovers_preflight_receipts_without_extra_configuration(self):
+        result = self.run_preflight('--test-filter', 'positive')
+        path, report = self.report(result)
+        receipt, _ = self.receipt(path, report)
+        found = automation.preflight_receipts(self.repo, [self.root / 'excluded'])
+        self.assertIn(receipt, found)
+        ledger = self.root / 'collected.sqlite'
+        cfg = {'exclude_roots': [str(self.root / 'excluded')]}
+        project = {'id': 'fixture', 'path': str(self.repo), 'receipt_roots': []}
+        current, gaps = {}, []
+        automation.reconcile_receipts(project, cfg, ledger, {}, current, gaps)
+        self.assertFalse(gaps)
+        self.assertEqual(current[str(receipt)]['digest'], json.loads(receipt.read_text())['receipt_digest'])
+        self.assertEqual(pilot.report(ledger)['prs'], [])
+
+    def test_derived_scan_rejects_symlink_before_following(self):
+        root = self.repo / '.git/contribution-preflight'
+        root.mkdir()
+        (root / 'run-bad').symlink_to(self.root / 'excluded', target_is_directory=True)
+        with self.assertRaises(pilot.Refusal):
+            automation.preflight_receipts(self.repo, [self.root / 'excluded'])
+
+    def test_unexecuted_tests_do_not_receive_receipts(self):
+        result = self.run_preflight('--test-filter', 'positive', mode='fail')
+        path, report = self.report(result)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(any('test_receipt' in step for step in report['steps']))
+        self.assertFalse((self.repo / '.git/test-invocations').exists())
+        self.assertEqual(automation.preflight_receipts(self.repo, [self.root / 'excluded']), [])
+
+    def test_unfiltered_attempt_is_labeled_full_even_when_it_fails(self):
+        result = self.run_preflight()
+        path, report = self.report(result)
+        _, payload = self.receipt(path, report)
+        self.assertEqual(payload['scope'], 'full')
+        self.assertEqual(payload['status'], 'failed')

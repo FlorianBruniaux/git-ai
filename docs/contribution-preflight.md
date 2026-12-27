@@ -28,3 +28,33 @@ Reports contain HEAD, hashes of index entries, visible tracked and nonignored un
 Revalidation uses only the Task executable selected by the caller through --task or PATH, and requires its path to match the report before executing any version probe. Never select an untrusted program merely because a shared report names it. An explicit --test-filter must match the recorded scopes exactly. Without it, verification checks the report's recorded scope and prints that scope on success; it does not imply a full-suite result. Revalidation checks the current checkout, helper sources, prerequisites, required command sequence and log hashes. Prerequisites include Cargo fmt/Clippy version probes from the target checkout, so removing either selected component invalidates evidence. Logs must be regular files without symlinks and fit the output limit. The same content validation runs again, including truncation checks and recomputed Rust test counts, so the recorded counts must match the logs. A new commit, staged change, visible edit, changed rule file or changed Git configuration invalidates the report. An unavailable or omitted step is never accepted as success. Keep the report with its logs. Revalidation does not run the checks again.
 
 Snapshots detect changes at their observation boundaries. They do not lock out other writers or detect an edit reverted between observations. Stop concurrent edits while checking. The report is local evidence, not a trusted signature, a proof of an untouched environment or a merge verdict. Review, TDD reproduction and the upstream CI/Devin workflow remain separate requirements. This helper never invokes `task dev` and does not qualify installed-binary or personal-daemon behavior.
+
+## Automatic test receipts
+
+Every test command executed by this helper now uses the same recorder as
+`local_traceability/pilot.py record-test`. No extra command or configuration is
+needed. Task runs exactly once with the preflight's existing environment,
+arguments, output budget and deadline. Formatting and linting are not test
+receipts, and a test skipped after an earlier failure has no receipt.
+
+Each executed scope writes `test-NN/receipt.json` and `test-NN/test.log` alongside
+the report's original `NN.log`. The private per-run `test-attempts.sqlite` stays
+separate from the periodic collector's ledger. Receipts bind actual command,
+executable and log digests to before/after snapshots, clean-commit state, scope,
+exit and observed Rust summaries. Failed, timed-out, empty and changed-code
+attempts are retained without becoming passing evidence. Capture failure makes
+the step unknown; the helper never retries the test just to obtain a receipt.
+
+`--verify` checks the receipt and its exact command/scope/log bindings without
+executing its command or writing a ledger. A shared context plus a final drift
+check bounds Git process counts independently of receipt count. Modified,
+missing or swapped receipts invalidate the preflight report.
+
+The local periodic collector automatically checks the standard
+`<worktree-git-dir>/contribution-preflight/run-*/test-NN/receipt.json` layout for
+its already configured checkouts. It validates Git indirections and exclusions,
+refuses symlinks and caps runs, steps and receipts. No global hooks, disk scan,
+model calls or new source enrollment occur. `--output-dir` receipts outside
+that standard layout still exist, but their parent must be an explicit receipt
+root before the collector observes them. Direct `task test` invocations outside
+this helper remain unchanged and do not automatically create these receipts.

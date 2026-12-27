@@ -9,6 +9,7 @@ from contextlib import contextmanager
 import hashlib
 import importlib.util
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -575,13 +576,14 @@ def import_preflight(ledger, path, repo, task):
         put(c,'validation',payload['receipt_digest'],payload,int(time.time()))
 
 
-def record_test(ledger, repo, directory, command, scope='focused', timeout=300):
+def record_test(ledger, repo, directory, command, scope='focused', timeout=300, _execute=None):
     """Explicit execution, distinct from the inert collect/import commands.
 
     The caller selects the command. No command from a receipt is executed.
     Rust test summaries are the supported evidence format for this pilot.
     """
-    if scope not in ('focused','full') or not command or timeout<1 or timeout>3600:
+    if (scope not in ('focused','full') or not command or not math.isfinite(timeout) or timeout<=0 or
+            (_execute is None and not 1<=timeout<=3600)):
         raise Refusal('invalid explicit test selection')
     executable=Path(command[0])
     if not executable.is_absolute() or not executable.is_file():
@@ -595,13 +597,22 @@ def record_test(ledger, repo, directory, command, scope='focused', timeout=300):
     log=directory/'test.log'
     started=int(time.time())
     try:
-        code,out=bounded(command,cwd=repo,env=git_env(),timeout=timeout,
-                         allow_failure=True,combined=True)
-        with log.open('xb') as f:
-            f.write(out)
-        log.chmod(0o600)
-        evidence=module.log_evidence(log,True)
-        status='failed' if code else evidence['status']
+        if _execute is None:
+            code,out=bounded(command,cwd=repo,env=git_env(),timeout=timeout,
+                             allow_failure=True,combined=True)
+            with log.open('xb') as f:
+                f.write(out)
+            log.chmod(0o600)
+            evidence=module.log_evidence(log,True)
+            status='failed' if code else evidence['status']
+        else:
+            # Only an owning harness may supply this in-process executor. It
+            # preserves that harness's environment, streaming and deadlines.
+            # It is never selected by a receipt or exposed by the import CLI.
+            result=_execute(log)
+            code=result.get('exit_code')
+            evidence=module.log_evidence(log,True)
+            status=evidence['status'] if result['status']=='passed' else result['status']
     except Refusal:
         code,status,evidence=None,'blocked',{'tests_passed':0}
     after=module.snapshot(Path(repo).resolve())
@@ -693,17 +704,19 @@ def verify_test(ledger, path, repo, allow_nonpassing=False, _context=None):
         if _context is None and verification_context(repo)!=context:
             raise Refusal('tested code changed during verification')
     except (Refusal,OSError,ValueError) as exc:
-        with ledger_write(ledger) as c:
-            old=c.execute("SELECT payload FROM facts WHERE kind='validation' AND key=?",(key,)).fetchone()
-            if old:
-                previous=strict_json(old[0])
-                previous['status']='invalidated'
-                put(c,'validation',key,previous,int(time.time()))
+        if ledger is not None:
+            with ledger_write(ledger) as c:
+                old=c.execute("SELECT payload FROM facts WHERE kind='validation' AND key=?",(key,)).fetchone()
+                if old:
+                    previous=strict_json(old[0])
+                    previous['status']='invalidated'
+                    put(c,'validation',key,previous,int(time.time()))
         raise Refusal('test receipt no longer verifies') from exc
     payload={name:payload[name] for name in fields}
     payload['verified_at_ns']=time.time_ns()
-    with ledger_write(ledger) as c:
-        put(c,'validation',key,payload,int(time.time()))
+    if ledger is not None:
+        with ledger_write(ledger) as c:
+            put(c,'validation',key,payload,int(time.time()))
     return {'receipt_digest':key,'status':'imported_nonpassing' if nonpassing else 'verified_at_import','head':payload['head']}
 
 

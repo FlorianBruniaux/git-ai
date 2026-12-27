@@ -2,6 +2,7 @@
 """Optional local evidence for the existing Taskfile, without publishing anything."""
 import argparse
 import hashlib
+import importlib.util
 import json
 import math
 import os
@@ -21,7 +22,9 @@ VERSION = 1
 MAX_LOG_BYTES = 64 * 1024 * 1024
 HARNESS_ROOT = Path(__file__).resolve().parent.parent
 HARNESS_FILES = ('scripts/contribution_preflight.py',
+                 'scripts/local_traceability/pilot.py',
                  'scripts/tests/test_contribution_preflight.py',
+                 'scripts/tests/test_harness_test_receipts.py',
                  'docs/contribution-preflight.md', '.github/PULL_REQUEST_TEMPLATE.md')
 SUMMARY = re.compile(r'test result: ok\. (\d+) passed; 0 failed; \d+ ignored; '
                      r'\d+ measured; \d+ filtered out; finished in \d+(?:\.\d+)?s\r?\n')
@@ -214,6 +217,47 @@ def execute(command, repo, directory, number, timeout):
     return result
 
 
+def trace_pilot():
+    spec = importlib.util.spec_from_file_location('owned_trace_pilot',
+        HARNESS_ROOT / 'scripts/local_traceability/pilot.py')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def execute_recorded_test(command, repo, directory, number, timeout, scope):
+    """One actual Task execution, with the same recorder as explicit record-test."""
+    trace = trace_pilot()
+    receipt_dir = directory / ('test-%02d' % number)
+    step = None
+
+    def run(log):
+        nonlocal step
+        step = execute(command, repo, directory, number, timeout)
+        data = trace.regular_bytes(directory / step['log'], MAX_LOG_BYTES)
+        if digest(data) != step['sha256']:
+            raise ValueError('test log changed before receipt capture')
+        fd = os.open(log, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        with os.fdopen(fd, 'wb') as stream:
+            stream.write(data)
+        return step
+
+    try:
+        payload = trace.record_test(directory / 'test-attempts.sqlite', repo, receipt_dir,
+                                    command, scope=scope, timeout=timeout, _execute=run)
+    except (trace.Refusal, OSError, ValueError):
+        if step is None:
+            raise ValueError('test receipt capture unavailable before execution')
+        step['status'] = 'unknown'
+        step['reason'] = 'test receipt capture unavailable'
+        return step
+    step['test_receipt'] = {'path': str(receipt_dir.relative_to(directory) / 'receipt.json'),
+                            'digest': payload['receipt_digest'], 'status': payload['status']}
+    if payload['status'] != 'passed' and step['status'] == 'passed':
+        step['status'] = 'unknown'
+    return step
+
+
 def verify(report_path, repo, task, test_filters=None):
     report = json.loads(report_path.read_text())
     if report['schema'] != VERSION or report['status'] != 'passed':
@@ -233,7 +277,9 @@ def verify(report_path, repo, task, test_filters=None):
     expected = plan(selected_task, report['test_filters'])
     if [step['command'] for step in report['steps']] != expected:
         raise ValueError('required steps omitted or changed')
-    for step in report['steps']:
+    trace = trace_pilot()
+    receipt_context = trace.verification_context(repo)
+    for number, step in enumerate(report['steps'], 1):
         if step['status'] != 'passed' or step['exit_code'] != 0:
             raise ValueError('step did not pass')
         log = report_path.parent / step['log']
@@ -244,6 +290,24 @@ def verify(report_path, repo, task, test_filters=None):
             raise ValueError('log missing, changed or inconsistent with a passing check')
         if step['command'][1] == 'test' and evidence['tests_passed'] != step['tests_passed']:
             raise ValueError('test count does not match log')
+        if step['command'][1] == 'test':
+            info = step['test_receipt']
+            if info['path'] != 'test-%02d/receipt.json' % number:
+                raise ValueError('unexpected test receipt path')
+            receipt = report_path.parent / info['path']
+            try:
+                trace.verify_test(None, receipt, repo, _context=receipt_context)
+                payload = trace.strict_json(trace.regular_bytes(receipt, 1024 * 1024))
+            except (trace.Refusal, OSError, ValueError) as exc:
+                raise ValueError('test receipt no longer verifies') from exc
+            if (payload['receipt_digest'] != info['digest'] or info['status'] != 'passed' or
+                    payload['command_digest'] != trace.digest(step['command']) or
+                    payload['log_digest'] != step['sha256'] or payload['tests_passed'] != step['tests_passed'] or
+                    payload['scope'] != ('focused' if report['test_filters'] else 'full')):
+                raise ValueError('test receipt does not match the executed command')
+    # One shared context and a final check keep Git calls independent of receipt count.
+    if trace.verification_context(repo) != receipt_context:
+        raise ValueError('test inputs changed during receipt verification')
     # A second snapshot detects changes during revalidation too.
     if snapshot(repo) != report['after']:
         raise ValueError('Git inputs changed during revalidation')
@@ -274,7 +338,9 @@ def run(args, repo):
         report['commands'] = commands
         for number, command in enumerate(commands, 1):
             print('Checking: ' + ' '.join(command), file=sys.stderr, flush=True)
-            step = execute(command, repo, directory, number, args.timeout)
+            step = (execute_recorded_test(command, repo, directory, number, args.timeout,
+                                          'focused' if args.test_filter else 'full')
+                    if command[1] == 'test' else execute(command, repo, directory, number, args.timeout))
             report['steps'].append(step)
             report['after'] = snapshot(repo)
             if report['after'] != report['before'] or harness_identity() != report['harness']:
