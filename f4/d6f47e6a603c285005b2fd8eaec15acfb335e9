@@ -1,0 +1,27 @@
+scripts/local_traceability/automation.py
+  s_1061bd99b6cd88::t_3a388172587c36 1-10,12-138,141-187,193-220,222-235,237-255,257-282,284,286-328
+  s_1061bd99b6cd88::t_e7dbdd877d957d 11,256,283,285
+  s_1061bd99b6cd88::t_de45ddd9f08c2a 139-140
+  s_1061bd99b6cd88::t_b6d1465b3c2d6e 188-192,221,236
+scripts/tests/test_local_traceability_automation.py
+  s_1061bd99b6cd88::t_e7dbdd877d957d 5-7,10,17-19,21-25,159-174
+  s_1061bd99b6cd88::t_c223a0253d44e7 1-4,8-9,11-16,20,26-158
+docs/local-traceability.md
+  s_1061bd99b6cd88::t_548c1e12c47dfd 201-281
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "f4d6f47e6a603c285005b2fd8eaec15acfb335e9",
+  "prompts": {},
+  "sessions": {
+    "s_1061bd99b6cd88": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a11fd9-f76a-79f3-aff4-452ef5fb952c",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Florian BRUNIAUX <florian@bruniaux.com>"
+    }
+  }
+}
