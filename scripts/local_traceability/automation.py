@@ -323,7 +323,8 @@ def reconcile_receipts(project, cfg, ledger, previous, current, gaps):
     excludes = [Path(p) for p in cfg['exclude_roots']]
     try:
         paths = preflight_receipts(Path(project['path']), excludes)
-        context = pilot.verification_context(Path(project['path']))
+        contexts = {policy:pilot.verification_context(Path(project['path']),policy)
+                    for policy in pilot.SNAPSHOT_POLICIES}
         for root in project['receipt_roots']:
             root = checked_path(root, excludes, exists=False)
             if not root.exists():
@@ -334,8 +335,12 @@ def reconcile_receipts(project, cfg, ledger, previous, current, gaps):
             seen.add(location)
             try:
                 checked_path(location, excludes)
+                payload = pilot.strict_json(pilot.regular_bytes(receipt,1024*1024))
+                policy = payload.get('snapshot_policy','inert') if isinstance(payload,dict) else None
+                if policy not in contexts:
+                    raise pilot.Refusal('unknown receipt snapshot policy')
                 result = pilot.verify_test(ledger, receipt, Path(project['path']),
-                                           allow_nonpassing=True, _context=context)
+                                           allow_nonpassing=True, _context=contexts[policy])
                 key = result['receipt_digest']
                 keys.append(key)
                 current[location] = {'project': project['id'], 'digest': key}
@@ -344,8 +349,9 @@ def reconcile_receipts(project, cfg, ledger, previous, current, gaps):
                     current[location] = previous[location]
                     invalidate(ledger, previous[location]['digest'])
                 gaps.append({'stage': 'tests', 'project': project['id'], 'state': 'receipt_not_verified'})
-        if pilot.verification_context(Path(project['path'])) != context:
-            raise pilot.Refusal('checkout changed during receipt batch')
+        for policy,context in contexts.items():
+            if pilot.verification_context(Path(project['path']),policy) != context:
+                raise pilot.Refusal('checkout changed during receipt batch')
     except (pilot.Refusal, OSError, ValueError):
         for key in keys:
             invalidate(ledger, key)

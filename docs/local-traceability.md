@@ -310,3 +310,10 @@ layout. There are at most 100 run entries, 210 entries per run and 100 discovere
 receipts per checkout per cycle. An exceeded cap remains a gap. This discovery
 shares the existing receipt verification batch and never executes tests. It
 requires no machine configuration change and does not enroll sibling worktrees.
+
+Receipts may declare the bounded `effective_config` snapshot policy used by the
+owning preflight. Existing receipts without that field remain `inert`. A batch
+builds and rechecks at most two policy contexts, independent of receipt count;
+an imported receipt cannot choose an executable or arbitrary snapshot callback.
+Current configuration still has to match the recorded snapshot. No configuration
+or ignore file is written by selecting this policy.

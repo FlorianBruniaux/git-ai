@@ -133,3 +133,61 @@ sys.exit(subprocess.run(['.git/tiny-tests',*sys.argv[1:]]).returncode)
         _, payload = self.receipt(path, report)
         self.assertEqual(payload['scope'], 'full')
         self.assertEqual(payload['status'], 'failed')
+
+    def loaded_helper(self):
+        spec = importlib.util.spec_from_file_location('receipt_preflight_fixture', fixtures.SCRIPT)
+        helper = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(helper)
+        return helper
+
+    def test_receipt_swapped_after_verification_cannot_supply_other_bindings(self):
+        result = self.run_preflight('--test-filter', 'positive')
+        path, report = self.report(result)
+        receipt, payload = self.receipt(path, report)
+        helper = self.loaded_helper()
+        trace = helper.trace_pilot()
+        original = trace.verify_test
+        def swap(*args, **kwargs):
+            verified = original(*args, **kwargs)
+            payload['status'] = 'failed'
+            receipt.write_text(json.dumps(payload))
+            return verified
+        with mock.patch.object(helper, 'trace_pilot', return_value=trace), mock.patch.object(trace, 'verify_test', side_effect=swap):
+            with self.assertRaises(ValueError):
+                helper.verify(path, self.repo, fixtures.TASK, ['positive'])
+
+    def test_receipt_task_digest_must_match_preflight_prerequisite(self):
+        result = self.run_preflight('--test-filter', 'positive')
+        path, report = self.report(result)
+        receipt, payload = self.receipt(path, report)
+        payload['executable_digest'] = 'f' * 64
+        payload['receipt_digest'] = pilot.digest({k: v for k, v in payload.items() if k != 'receipt_digest'})
+        receipt.write_text(json.dumps(payload))
+        report['steps'][-1]['test_receipt']['digest'] = payload['receipt_digest']
+        path.write_text(json.dumps(report))
+        self.assertNotEqual(self.run_preflight('--verify', str(path)).returncode, 0)
+
+    def test_owner_global_ignore_policy_is_preserved_in_capture_and_collection(self):
+        ignore = self.root / 'ignore'
+        ignore.write_text('generated.cache\n')
+        config = self.root / 'global-git-config'
+        config.write_text('[core]\nexcludesFile = ' + str(ignore) + '\n')
+        self.env['GIT_CONFIG_GLOBAL'] = str(config)
+        (self.repo / 'generated.cache').write_text('before')
+        invoke = self.repo / 'invoke.py'
+        invoke.write_text(invoke.read_text().replace("sys.exit(subprocess.run", "pathlib.Path('generated.cache').write_text('after')\nsys.exit(subprocess.run"))
+        self.git('add', 'invoke.py')
+        self.git('commit', '-qm', 'ignored generated file')
+        with mock.patch.dict(os.environ, {'GIT_CONFIG_GLOBAL': str(config)}):
+            result = self.run_preflight('--test-filter', 'positive')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            path, report = self.report(result)
+            receipt, payload = self.receipt(path, report)
+            self.assertEqual(payload['status'], 'passed')
+            self.assertEqual(self.run_preflight('--verify', str(path)).returncode, 0)
+            pilot.import_preflight(self.root / 'preflight-import.sqlite', path, self.repo, Path(fixtures.TASK))
+            current, gaps = {}, []
+            automation.reconcile_receipts({'id': 'fixture', 'path': str(self.repo), 'receipt_roots': []},
+                {'exclude_roots': [str(self.root / 'excluded')]}, self.root / 'collected.sqlite', {}, current, gaps)
+            self.assertFalse(gaps)
+            self.assertIn(str(receipt), current)

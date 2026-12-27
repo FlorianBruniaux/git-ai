@@ -244,7 +244,8 @@ def execute_recorded_test(command, repo, directory, number, timeout, scope):
 
     try:
         payload = trace.record_test(directory / 'test-attempts.sqlite', repo, receipt_dir,
-                                    command, scope=scope, timeout=timeout, _execute=run)
+                                    command, scope=scope, timeout=timeout, _execute=run,
+                                    _snapshot_policy='effective_config')
     except (trace.Refusal, OSError, ValueError):
         if step is None:
             raise ValueError('test receipt capture unavailable before execution')
@@ -278,7 +279,7 @@ def verify(report_path, repo, task, test_filters=None):
     if [step['command'] for step in report['steps']] != expected:
         raise ValueError('required steps omitted or changed')
     trace = trace_pilot()
-    receipt_context = trace.verification_context(repo)
+    receipt_context = trace.verification_context(repo,'effective_config')
     for number, step in enumerate(report['steps'], 1):
         if step['status'] != 'passed' or step['exit_code'] != 0:
             raise ValueError('step did not pass')
@@ -296,17 +297,20 @@ def verify(report_path, repo, task, test_filters=None):
                 raise ValueError('unexpected test receipt path')
             receipt = report_path.parent / info['path']
             try:
-                trace.verify_test(None, receipt, repo, _context=receipt_context)
+                verified = trace.verify_test(None, receipt, repo, _context=receipt_context)
                 payload = trace.strict_json(trace.regular_bytes(receipt, 1024 * 1024))
             except (trace.Refusal, OSError, ValueError) as exc:
                 raise ValueError('test receipt no longer verifies') from exc
-            if (payload['receipt_digest'] != info['digest'] or info['status'] != 'passed' or
+            if (trace.digest({k:v for k,v in payload.items() if k!='receipt_digest'}) != verified['receipt_digest'] or
+                    payload['receipt_digest'] != verified['receipt_digest'] or
+                    payload['receipt_digest'] != info['digest'] or info['status'] != 'passed' or
                     payload['command_digest'] != trace.digest(step['command']) or
+                    payload['executable_digest'] != report['prerequisites']['task']['sha256'] or
                     payload['log_digest'] != step['sha256'] or payload['tests_passed'] != step['tests_passed'] or
                     payload['scope'] != ('focused' if report['test_filters'] else 'full')):
                 raise ValueError('test receipt does not match the executed command')
     # One shared context and a final check keep Git calls independent of receipt count.
-    if trace.verification_context(repo) != receipt_context:
+    if trace.verification_context(repo,'effective_config') != receipt_context:
         raise ValueError('test inputs changed during receipt verification')
     # A second snapshot detects changes during revalidation too.
     if snapshot(repo) != report['after']:

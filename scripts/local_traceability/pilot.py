@@ -27,6 +27,7 @@ VERSION = 1
 OID = re.compile(r'(?:[0-9a-f]{40}|[0-9a-f]{64})\Z')
 SAFE = re.compile(r'[A-Za-z0-9._:/@+\-]{1,256}\Z')
 COUNTERS = ('input', 'output', 'cache_read', 'cache_write', 'total')
+SNAPSHOT_POLICIES = ('inert', 'effective_config')
 MAX_BYTES = 32 * 1024 * 1024
 OWNER = Path(__file__).resolve().parents[1]
 
@@ -187,13 +188,20 @@ def git_env():
     return env
 
 
-def git_read(repo, args, git='/usr/bin/git', data=b''):
+def git_read(repo, args, git='/usr/bin/git', data=b'', effective_config=False):
     if not Path(git).is_absolute():
         raise Refusal('select an absolute Git executable')
+    env=git_env()
+    if effective_config:
+        # Match the owning harness's ignore rules, preserving only configuration
+        # selection. Executable Git features remain neutralized by fixed flags.
+        env.pop('GIT_CONFIG_NOSYSTEM',None)
+        env.pop('GIT_CONFIG_GLOBAL',None)
+        env.update({k:v for k,v in os.environ.items() if k.startswith('GIT_CONFIG_')})
     return bounded([str(git), '-c', 'core.hooksPath=/dev/null',
                     '-c', 'core.fsmonitor=false', '-c', 'core.untrackedCache=false',
                     '-c', 'protocol.allow=never', '-C', str(repo), *args],
-                   input_data=data, env=git_env())
+                   input_data=data, env=env)
 
 
 def repository_paths(repo, git='/usr/bin/git'):
@@ -519,8 +527,10 @@ def github_observation(pr_path, commits_path):
                           [x['sha'] for x in commits],state='merged' if p.get('merged') else p['state'])
 
 
-def preflight_module():
+def preflight_module(snapshot_policy='inert'):
     """Load only the owning checkout's helper, with inert Git snapshot reads."""
+    if snapshot_policy not in SNAPSHOT_POLICIES:
+        raise Refusal('unknown snapshot policy')
     spec = importlib.util.spec_from_file_location('owned_preflight',OWNER/'contribution_preflight.py')
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -530,7 +540,7 @@ def preflight_module():
         if args[0]=='config':
             env=dict(os.environ,GIT_TRACE2_EVENT='0',GIT_TRACE2='0',GIT_TRACE2_PERF='0',GIT_OPTIONAL_LOCKS='0')
             return bounded(['/usr/bin/git','-C',str(target),*args],env=env)
-        return git_read(target,list(args))
+        return git_read(target,list(args),effective_config=snapshot_policy=='effective_config')
     module.git=safe_git
     return module
 
@@ -545,7 +555,7 @@ def import_preflight(ledger, path, repo, task):
         log=Path(path).parent/step['log']
         if log.is_symlink() or log.parent!=Path(path).parent or log.stat().st_size>64*1024*1024:
             raise Refusal('receipt log unavailable or outside bounds')
-    module=preflight_module()
+    module=preflight_module('effective_config')
     # Reuse the verifier's snapshot, command plan and complete-log checks without
     # executing cargo aliases, rustup or programs selected by a receipt. Version
     # strings remain historical declarations, explicitly not re-executed here.
@@ -576,7 +586,8 @@ def import_preflight(ledger, path, repo, task):
         put(c,'validation',payload['receipt_digest'],payload,int(time.time()))
 
 
-def record_test(ledger, repo, directory, command, scope='focused', timeout=300, _execute=None):
+def record_test(ledger, repo, directory, command, scope='focused', timeout=300, _execute=None,
+                _snapshot_policy='inert'):
     """Explicit execution, distinct from the inert collect/import commands.
 
     The caller selects the command. No command from a receipt is executed.
@@ -590,7 +601,7 @@ def record_test(ledger, repo, directory, command, scope='focused', timeout=300, 
         raise Refusal('select an absolute executable explicitly')
     directory=Path(directory)
     directory.mkdir(mode=0o700,parents=False,exist_ok=False)
-    module=preflight_module()
+    module=preflight_module(_snapshot_policy)
     before=module.snapshot(Path(repo).resolve())
     clean_before=commit_is_clean(repo)
     tool_digest=module.file_digest(executable)
@@ -628,6 +639,8 @@ def record_test(ledger, repo, directory, command, scope='focused', timeout=300, 
              'started_at':started,'ended_at':int(time.time()),'kind':'explicit_local_test',
              'ended_at_ns':time.time_ns(),
              'live_tool_versions_reexecuted':False}
+    if _snapshot_policy!='inert':
+        payload['snapshot_policy']=_snapshot_policy
     payload['receipt_digest']=digest(payload)
     receipt=directory/'receipt.json'
     fd=os.open(receipt,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
@@ -638,10 +651,10 @@ def record_test(ledger, repo, directory, command, scope='focused', timeout=300, 
     return payload
 
 
-def verification_context(repo):
-    return {'snapshot':preflight_module().snapshot(Path(repo).resolve()),
+def verification_context(repo, snapshot_policy='inert'):
+    return {'snapshot':preflight_module(snapshot_policy).snapshot(Path(repo).resolve()),
             'family':digest(os.fsencode(str(repository_paths(repo)[0]))),
-            'clean':commit_is_clean(repo)}
+            'clean':commit_is_clean(repo),'snapshot_policy':snapshot_policy}
 
 
 def verify_test(ledger, path, repo, allow_nonpassing=False, _context=None):
@@ -652,8 +665,13 @@ def verify_test(ledger, path, repo, allow_nonpassing=False, _context=None):
     fields={'head','repo_family','snapshot','snapshot_after','scope','status','exit_code',
             'commit_clean','tests_passed','command_digest','executable_digest','log_digest',
             'started_at','ended_at','ended_at_ns','kind','live_tool_versions_reexecuted','receipt_digest'}
+    if isinstance(payload,dict) and 'snapshot_policy' in payload:
+        fields.add('snapshot_policy')
     if not isinstance(payload,dict) or set(payload)!=fields:
         raise Refusal('unexpected explicit receipt fields')
+    policy=payload.get('snapshot_policy','inert')
+    if policy not in SNAPSHOT_POLICIES:
+        raise Refusal('unknown snapshot policy')
     for snapshot in (payload['snapshot'],payload['snapshot_after']):
         if not isinstance(snapshot,dict) or set(snapshot)!={'head','index','worktree','git_config'}:
             raise Refusal('unexpected snapshot fields')
@@ -678,8 +696,10 @@ def verify_test(ledger, path, repo, allow_nonpassing=False, _context=None):
     if key!=digest(unsigned) or payload.get('kind')!='explicit_local_test':
         raise Refusal('receipt digest or type mismatch')
     try:
-        module=preflight_module()
-        context=verification_context(repo) if _context is None else _context
+        module=preflight_module(policy)
+        context=verification_context(repo,policy) if _context is None else _context
+        if context.get('snapshot_policy','inert')!=policy:
+            raise Refusal('receipt and verification snapshot policies differ')
         nonpassing=allow_nonpassing and payload['status'] in ('failed','blocked','unknown','changed_during_test')
         if not nonpassing and (payload['status']!='passed' or payload['snapshot']!=payload['snapshot_after']):
             raise Refusal('receipt is not a stable passing run')
@@ -701,7 +721,7 @@ def verify_test(ledger, path, repo, allow_nonpassing=False, _context=None):
             raise Refusal('receipt lacks positive executed tests')
         # A declaration in a mutable file cannot promote dirty code to a commit.
         payload['commit_clean']=payload['commit_clean'] and context['clean']
-        if _context is None and verification_context(repo)!=context:
+        if _context is None and verification_context(repo,policy)!=context:
             raise Refusal('tested code changed during verification')
     except (Refusal,OSError,ValueError) as exc:
         if ledger is not None:

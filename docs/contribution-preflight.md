@@ -58,3 +58,14 @@ model calls or new source enrollment occur. `--output-dir` receipts outside
 that standard layout still exist, but their parent must be an explicit receipt
 root before the collector observes them. Direct `task test` invocations outside
 this helper remain unchanged and do not automatically create these receipts.
+
+Harness receipts name their `effective_config` snapshot policy, so global
+ignore rules retain the same meaning during capture, report verification and
+periodic collection. This reads existing configuration without changing it;
+Git hooks, fsmonitor, replacement objects and implicit downloads remain disabled
+in the recorder/verifier's Git reads. Legacy explicit receipts retain their
+original `inert` policy. A policy mismatch or changed current configuration
+refuses verification rather than changing the Task command's environment.
+Verification binds the digest actually verified to the reloaded receipt's body
+and to the report, and compares its executable digest to the selected Task
+prerequisite. It cannot combine a verified receipt with another payload.
