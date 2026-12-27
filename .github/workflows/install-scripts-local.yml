@@ -38,8 +38,8 @@ env:
 
 jobs:
   install-local-unix:
-    name: E2E ${{ matrix.agent.name }} on ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
+    name: E2E ${{ matrix.agent.name }} on ${{ matrix.os == 'macos-latest' && matrix.agent.name == 'codex' && 'macos-26-intel' || matrix.os }}
+    runs-on: ${{ matrix.os == 'macos-latest' && matrix.agent.name == 'codex' && 'macos-26-intel' || matrix.os }}
     strategy:
       fail-fast: false
       matrix:
