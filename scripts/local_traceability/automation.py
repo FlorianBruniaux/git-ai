@@ -368,9 +368,13 @@ def run_once(path):
                 if not allowed.intersection(notes['remotes']):
                     raise pilot.Refusal('configured checkout remote changed')
                 if selected:
-                    pilot.collect(ledger, cfg['source_db'], cfg['source_id'], Path(project['path']),
-                                  selected=selected, since=since, max_commits=200,
-                                  allowed_remotes={pilot.remote_key(url) for p in cfg['projects'] for url in p['remotes']})
+                    try:
+                        pilot.collect(ledger, cfg['source_db'], cfg['source_id'], Path(project['path']),
+                                      selected=selected, since=since, max_commits=200,
+                                      allowed_remotes={pilot.remote_key(url) for p in cfg['projects'] for url in p['remotes']})
+                    except (pilot.Refusal, OSError, ValueError, sqlite3.Error):
+                        gaps.append({'stage': 'sessions', 'project': project['id'], 'state': 'usage_refresh_refused'})
+                        raise
                 else:
                     # collect(selected=[]) means unrestricted in the original CLI.
                     # Import only Git metadata instead, never broaden an empty selection.

@@ -309,3 +309,20 @@ class AutomationTests(unittest.TestCase):
         self.assertEqual(report['coverage']['entries_missing_latest_scan'], 1)
         self.assertIsNone(report['tokens']['total'])
         self.assertEqual(report['retained_recorded_tokens']['total'], 200)
+
+    def test_refused_refresh_after_discovery_keeps_prior_totals_unknown(self):
+        self.cycle()
+        original = auto.discover
+        def race(cfg, since):
+            selected, mixed = original(cfg, since)
+            import sqlite3
+            with sqlite3.connect(self.source) as conn:
+                conn.execute('INSERT INTO tracked_files SELECT session_id,tool,external_session_id,NULL,?,0 FROM tracked_files', ('file:///private/excluded/repo',))
+            return selected, mixed
+        with mock.patch.object(auto, 'discover', side_effect=race):
+            result = self.cycle()
+        report = result['reports']['30']
+        self.assertEqual(result['status'], 'partial')
+        self.assertIsNone(report['tokens']['total'])
+        self.assertEqual(report['retained_recorded_tokens']['total'], 100)
+        self.assertIsNone(report['prs'][0]['tokens']['total'])
