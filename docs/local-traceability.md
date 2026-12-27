@@ -198,3 +198,84 @@ required event. A fresh capture canary and model/provider assertions require a
 separate observation. Raw snapshots, counters, receipts and test logs stay out
 of Git. A local qualification report must name versions, scope, failed attempts
 and remaining unknowns before adapting the contract to another environment.
+
+## Periodic opt-in collection
+
+`automation.py` adds a separate scheduler-facing collector to this pilot. It
+never changes Git AI's daemon, global hooks or configuration, never starts a
+model, never fetches Git objects, and never executes imported test commands.
+The supported scheduler is a macOS user LaunchAgent; the one-shot collector
+also runs on Unix with Python 3.11+. Native Windows scheduling is unqualified.
+
+Create a private JSON configuration (0600) outside project checkouts:
+
+```json
+{
+  "version": 1,
+  "state_dir": "/absolute/private/trace-state",
+  "source_db": "/absolute/user/.git-ai/internal/token-usage-db",
+  "source_id": "mac-default",
+  "days": 30,
+  "interval_seconds": 300,
+  "github_cli": "/absolute/path/to/gh",
+  "exclude_roots": ["/absolute/never-read-root"],
+  "github_repositories": ["YOUR_ACCOUNT/YOUR_REPOSITORY"],
+  "projects": [{
+    "id": "personal-project",
+    "path": "/absolute/project-checkout",
+    "remotes": ["https://github.com/YOUR_ACCOUNT/YOUR_REPOSITORY"],
+    "receipt_roots": ["/absolute/private/test-attempts"]
+  }]
+}
+```
+
+All paths must be canonical, absolute and free of symlink components. Excluded
+roots are checked before repository collection. Only configured checkouts are
+read; there is no disk scan or automatic sibling-project discovery. Canonical
+GitHub remotes define exact allowed HTTPS/SSH aliases for SQL discovery.
+Sessions recorded against both allowed and other repositories are omitted
+whole, with an explicit gap. An empty selection never becomes an unrestricted
+source read. Metadata for nonmatching sessions is not retained.
+
+```sh
+python3.11 -B scripts/local_traceability/automation.py run --config /private/config.json
+python3.11 -B scripts/local_traceability/automation.py launchagent \
+  --config /private/config.json > /private/traceability.plist
+```
+
+The second command only emits a plist. Installing it into `~/Library/LaunchAgents`
+and loading that user service is a separate, explicit operation. It runs once at
+login and then every configured interval. No shell is involved. Keep the source
+checkout and Python executable available while the service is installed.
+Unloading the service stops scheduling; removing its plist does not erase the
+ledger. A nonblocking per-state lock prevents overlapping collectors.
+
+Each cycle discovers up to 500 sessions with recent usage, reads notes in fixed
+Git batches, retrieves up to 30 PRs from each configured GitHub repository and
+checks their exact head SHA. PR commits and check pages must be complete within
+their finite limits. A changed head/base/state during observation is refused.
+One unavailable PR does not prevent its siblings from refreshing. Remote checks
+remain distinct from local executed tests. Checks retain provider run IDs,
+state and exact SHA; arbitrary names, PR bodies and conversations are not stored.
+
+Existing explicit `record-test` attempts are discovered from each receipt root
+at its top level or one child level. A root has a 100-entry cap. Collection
+verifies the receipt, code snapshot and complete log without running its command.
+Use `pilot.py record-test` with a **new** child directory under that root to
+capture a new local Rust test run. A test launched outside this recorder has no
+local receipt and remains unobserved, even if a remote CI check is green.
+
+`state_dir/latest.json` is atomically replaced with a private report containing
+7/15/30-day windows, source timestamps, discovery counts and gaps. No overlapping
+PR token totals are added together. The state directory must be 0700, ledger and
+reports 0600. A changed configuration requires a fresh state directory to avoid
+relabeling previously retained facts as a narrower scope. API outages, omitted
+mixed sessions, capped history and invalid receipts make the cycle `partial`
+(exit 1); a healthy configured scope is `complete` (exit 0), never a machine-wide
+completeness claim. Fatal configuration/lock refusals exit 2 and do not refresh
+the last successful report. Always inspect its age and the scheduler's exit.
+
+The automation keeps old observations when a source becomes unavailable. Their
+original timestamps remain visible; absence is never fresh zero consumption.
+Raw conversations, free-form source errors and account credentials are not copied
+into the ledger. Test logs remain private at their existing receipt locations.
