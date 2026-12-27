@@ -194,6 +194,11 @@ def checked_repository(path, excludes):
     alternates = checked_path(str(common / 'objects/info/alternates'), excludes, exists=False)
     if alternates.exists() and pilot.regular_bytes(alternates, 65536).strip():
         raise pilot.Refusal('alternate object roots require explicit qualification')
+    # rev-parse resolves metadata only; reject core.worktree before log/status
+    # or snapshots may read that effective working tree.
+    actual_common, actual_worktree = pilot.repository_paths(repo)
+    if actual_common != common or actual_worktree != repo:
+        raise pilot.Refusal('effective Git paths redirect outside the configured checkout')
     return repo
 
 
@@ -323,8 +328,14 @@ def run_once(path):
     cfg = load_config(path)
     with cycle_lock(cfg) as state:
         ledger = state / 'ledger.sqlite'
-        with pilot.ledger_write(ledger):
-            pass
+        with pilot.ledger_write(ledger) as conn:
+            # Crash recovery does not depend on the separate location inventory.
+            # Every managed positive must be reverified in the current cycle.
+            for key, raw in list(conn.execute("SELECT key,payload FROM facts WHERE kind='validation'")):
+                payload = pilot.strict_json(raw)
+                if payload.get('kind') == 'explicit_local_test' and payload['status'] in ('passed', 'verified_at_import'):
+                    payload['status'] = 'invalidated'
+                    pilot.put(conn, 'validation', key, payload, int(time.time()))
         gaps = []
         inventory = state / 'receipts.json'
         previous = pilot.strict_json(pilot.regular_bytes(inventory, 8 * 1024 * 1024)) if inventory.exists() else {}
@@ -341,9 +352,11 @@ def run_once(path):
                 gaps.append({'stage': 'sessions', 'state': 'mixed_scope_omitted', 'count': mixed})
         except (pilot.Refusal, OSError, ValueError, sqlite3.Error):
             gaps.append({'stage': 'sessions', 'state': 'unavailable_or_capped'})
-        if discovery_ok and not selected:
+        if discovery_ok:
             with pilot.readonly(ledger) as conn:
-                retained = any(pilot.strict_json(row[0])['timestamp'] >= since for row in conn.execute("SELECT payload FROM facts WHERE kind='usage'"))
+                retained = any(entry['timestamp'] >= since and entry['internal_id'] not in selected
+                               for (raw,) in conn.execute("SELECT payload FROM facts WHERE kind='usage'")
+                               for entry in [pilot.strict_json(raw)])
             if retained:
                 gaps.append({'stage': 'sessions', 'state': 'previous_usage_no_longer_discovered'})
         for project in cfg['projects']:
@@ -377,10 +390,23 @@ def run_once(path):
                         current[location] = record
         atomic_json(inventory, current)
         observed = observe_prs(cfg, ledger, gaps)
+        reports = {str(days): pilot.report(ledger, days=days) for days in (7, 15, 30)}
+        if any(report['coverage']['entries_missing_latest_scan'] for report in reports.values()):
+            gaps.append({'stage': 'sessions', 'state': 'previous_usage_entries_missing_latest_scan'})
+        usage_unknown = any(gap['stage'] == 'sessions' for gap in gaps)
+        for report in reports.values():
+            report['tokens_state'] = 'unknown_current_source' if usage_unknown else 'recorded_source_counters'
+            if usage_unknown:
+                report['retained_recorded_tokens'] = report['tokens']
+                report['tokens'] = {key: None for key in pilot.COUNTERS}
+                for pr in report['prs']:
+                    pr['retained_recorded_tokens'] = pr['tokens']
+                    pr['tokens'] = {key: None for key in pilot.COUNTERS}
+                    pr['tokens_state'] = 'unknown_current_source'
         result = {'schema': 1, 'observed_at': int(time.time()), 'status': 'partial' if gaps else 'complete',
                   'scope': 'explicit_repositories_only', 'discovery': {'sessions': len(selected),
                   'mixed_scope_sessions': mixed, 'observed': discovery_ok}, 'prs_refreshed': observed,
-                  'gaps': gaps, 'reports': {str(days): pilot.report(ledger, days=days) for days in (7, 15, 30)}}
+                  'gaps': gaps, 'reports': reports}
         if not selected:
             result['discovery']['usage_state'] = 'no_selected_sessions_previous_facts_retained'
         atomic_json(state / 'latest.json', result)

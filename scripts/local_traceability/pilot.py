@@ -328,6 +328,8 @@ def read_usage(path, source_id, selected, since, max_entries, allowed_remotes=No
             if parent:
                 s['parents'].add(identifier(parent))
             r = remote_key(remote)
+            if allowed_remotes is not None and remote is not None and (r is None or r not in allowed_remotes):
+                raise Refusal('raw session repository association is outside the allowed scope')
             if r:
                 s['remotes'].add(r)
             s['errors'] += integer(errors or 0)

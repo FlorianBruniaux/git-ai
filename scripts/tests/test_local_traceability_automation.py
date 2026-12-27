@@ -254,7 +254,8 @@ class AutomationTests(unittest.TestCase):
             conn.execute('DELETE FROM usage_entries')
         result = self.cycle()
         self.assertEqual(result['status'], 'partial')
-        self.assertEqual(result['reports']['30']['tokens']['total'], 100)
+        self.assertIsNone(result['reports']['30']['tokens']['total'])
+        self.assertEqual(result['reports']['30']['retained_recorded_tokens']['total'], 100)
 
     def test_receipt_batch_uses_constant_git_snapshots(self):
         # Two receipts must share a before/after checkout verification pair.
@@ -265,3 +266,46 @@ class AutomationTests(unittest.TestCase):
             result = self.cycle()
         self.assertEqual(result['reports']['30']['prs'][0]['validation_state'], 'verified_at_import')
         self.assertEqual(context.call_count, 2)
+
+    def test_scope_race_with_local_unparseable_remote_is_refused(self):
+        original = auto.discover
+        def race(cfg, since):
+            selected, mixed = original(cfg, since)
+            import sqlite3
+            with sqlite3.connect(self.source) as conn:
+                conn.execute('INSERT INTO tracked_files SELECT session_id,tool,external_session_id,NULL,?,0 FROM tracked_files', ('file:///private/excluded/repo',))
+            return selected, mixed
+        with mock.patch.object(auto, 'discover', side_effect=race):
+            result = self.cycle()
+        self.assertEqual(result['status'], 'partial')
+        self.assertEqual(result['reports']['30']['sessions'], [])
+
+    def test_recovery_invalidates_orphaned_positive_receipt(self):
+        target = self.make_attempt()
+        self.cycle()
+        (self.state / 'receipts.json').unlink()
+        (target / 'receipt.json').unlink()
+        result = self.cycle()
+        self.assertEqual(result['reports']['30']['prs'][0]['validation_state'], 'not_passed')
+
+    def test_core_worktree_redirect_refused_before_notes_or_status(self):
+        excluded = self.root / 'excluded'
+        excluded.mkdir()
+        self.git('config', 'core.worktree', str(excluded))
+        with mock.patch.object(auto.pilot, 'read_notes', side_effect=AssertionError('excluded object read')):
+            result = self.cycle()
+        self.assertEqual(result['status'], 'partial')
+
+    def test_partial_counter_loss_is_unknown_and_history_is_preserved(self):
+        import sqlite3
+        with sqlite3.connect(self.source) as conn:
+            conn.execute('INSERT INTO usage_entries SELECT session_id,?,model,bucket_ts,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,cache_write_1h_tokens,reasoning_output_tokens,total_tokens FROM usage_entries', ('another-entry',))
+        self.cycle()
+        with sqlite3.connect(self.source) as conn:
+            conn.execute('DELETE FROM usage_entries WHERE entry_key=?', ('entry-1',))
+        result = self.cycle()
+        self.assertEqual(result['status'], 'partial')
+        report = result['reports']['30']
+        self.assertEqual(report['coverage']['entries_missing_latest_scan'], 1)
+        self.assertIsNone(report['tokens']['total'])
+        self.assertEqual(report['retained_recorded_tokens']['total'], 200)

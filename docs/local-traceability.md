@@ -231,7 +231,9 @@ Create a private JSON configuration (0600) outside project checkouts:
 
 All paths must be canonical, absolute and free of symlink components. Local Git
 configuration includes and alternate object stores require separate qualification
-and are refused by this automation. Excluded
+and are refused by this automation. The effective common directory and worktree
+are resolved using metadata-only Git reads and must match the configured
+checkout before object reads or status/snapshot operations. Excluded
 roots are checked before repository collection. Only configured checkouts are
 read; there is no disk scan or automatic sibling-project discovery. Canonical
 GitHub remotes define exact allowed HTTPS/SSH aliases for SQL discovery.
@@ -269,6 +271,8 @@ Repository snapshots are shared across each receipt batch with a final drift
 check, so Git process counts do not grow with the number of receipts. Failed
 and blocked attempts are imported as non-passing evidence. A private receipt
 inventory invalidates previous positives when files disappear or become corrupt.
+At cycle start, managed positives are downgraded before revalidation, including
+when an interrupted cycle never persisted its location inventory.
 Nonregular files, including FIFOs, are rejected with bounded nonblocking reads.
 Use `pilot.py record-test` with a **new** child directory under that root to
 capture a new local Rust test run. A test launched outside this recorder has no
@@ -286,5 +290,8 @@ the last successful report. Always inspect its age and the scheduler's exit.
 
 The automation keeps old observations when a source becomes unavailable. Their
 original timestamps remain visible; absence is never fresh zero consumption.
+Partial source disappearance also makes current token totals unknown (`null`),
+with historical amounts preserved separately as `retained_recorded_tokens`.
+PR allocations receive the same uncertainty marker until source reconciliation.
 Raw conversations, free-form source errors and account credentials are not copied
 into the ledger. Test logs remain private at their existing receipt locations.
