@@ -317,3 +317,9 @@ builds and rechecks at most two policy contexts, independent of receipt count;
 an imported receipt cannot choose an executable or arbitrary snapshot callback.
 Current configuration still has to match the recorded snapshot. No configuration
 or ignore file is written by selecting this policy.
+
+Policy contexts are created only for policies present in the bounded receipt
+inventory. An unused policy cannot block valid receipts. Malformed policy values
+remain receipt gaps rather than aborting a cycle. Every effective snapshot and
+its clean-state check resolve and validate the selected checkout root before
+file enumeration.

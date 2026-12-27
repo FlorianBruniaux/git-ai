@@ -204,8 +204,9 @@ def git_read(repo, args, git='/usr/bin/git', data=b'', effective_config=False):
                    input_data=data, env=env)
 
 
-def repository_paths(repo, git='/usr/bin/git'):
-    raw=git_read(repo,['rev-parse','--path-format=absolute','--git-common-dir','--show-toplevel'],git)
+def repository_paths(repo, git='/usr/bin/git', effective_config=False):
+    raw=git_read(repo,['rev-parse','--path-format=absolute','--git-common-dir','--show-toplevel'],git,
+                 effective_config=effective_config)
     paths=raw.splitlines()
     if len(paths)!=2:
         raise Refusal('repository paths with line separators are unsupported')
@@ -215,12 +216,15 @@ def repository_paths(repo, git='/usr/bin/git'):
     return common,worktree
 
 
-def commit_is_clean(repo):
+def commit_is_clean(repo, snapshot_policy='inert'):
+    effective=snapshot_policy=='effective_config'
+    if repository_paths(repo,effective_config=effective)[1]!=Path(repo).resolve():
+        raise Refusal('effective worktree differs from the selected checkout')
     # Status alone can hide a modified file through either of these index flags.
-    entries=git_read(repo,['ls-files','-v','-z']).split(b'\0')
+    entries=git_read(repo,['ls-files','-v','-z'],effective_config=effective).split(b'\0')
     if any(entry and (entry[:1].islower() or entry[:1]==b'S') for entry in entries):
         return False
-    return not git_read(repo,['status','--porcelain=v1','--untracked-files=normal'])
+    return not git_read(repo,['status','--porcelain=v1','--untracked-files=normal'],effective_config=effective)
 
 
 def read_notes(repo, git, max_commits):
@@ -571,7 +575,7 @@ def import_preflight(ledger, path, repo, task):
         module.verify(Path(path).resolve(),Path(repo).resolve(),str(task))
     except (ValueError,OSError,subprocess.SubprocessError) as exc:
         raise Refusal('preflight evidence is stale, invalid or unavailable') from exc
-    clean=commit_is_clean(repo)
+    clean=commit_is_clean(repo,'effective_config')
     if Path(path).read_bytes()!=original:
         raise Refusal('receipt changed during verification')
     # Only metadata; complete logs remain private at their existing location.
@@ -603,7 +607,7 @@ def record_test(ledger, repo, directory, command, scope='focused', timeout=300, 
     directory.mkdir(mode=0o700,parents=False,exist_ok=False)
     module=preflight_module(_snapshot_policy)
     before=module.snapshot(Path(repo).resolve())
-    clean_before=commit_is_clean(repo)
+    clean_before=commit_is_clean(repo,_snapshot_policy)
     tool_digest=module.file_digest(executable)
     log=directory/'test.log'
     started=int(time.time())
@@ -627,7 +631,7 @@ def record_test(ledger, repo, directory, command, scope='focused', timeout=300, 
     except Refusal:
         code,status,evidence=None,'blocked',{'tests_passed':0}
     after=module.snapshot(Path(repo).resolve())
-    clean_after=commit_is_clean(repo)
+    clean_after=commit_is_clean(repo,_snapshot_policy)
     if status=='passed' and (before!=after or module.file_digest(executable)!=tool_digest):
         status='changed_during_test'
     family=digest(os.fsencode(str(repository_paths(repo)[0])))
@@ -654,7 +658,7 @@ def record_test(ledger, repo, directory, command, scope='focused', timeout=300, 
 def verification_context(repo, snapshot_policy='inert'):
     return {'snapshot':preflight_module(snapshot_policy).snapshot(Path(repo).resolve()),
             'family':digest(os.fsencode(str(repository_paths(repo)[0]))),
-            'clean':commit_is_clean(repo),'snapshot_policy':snapshot_policy}
+            'clean':commit_is_clean(repo,snapshot_policy),'snapshot_policy':snapshot_policy}
 
 
 def verify_test(ledger, path, repo, allow_nonpassing=False, _context=None):

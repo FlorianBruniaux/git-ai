@@ -57,7 +57,16 @@ def git(repo, *args):
                                    stderr=subprocess.PIPE, timeout=30, cwd=repo)
 
 
+def git_path(repo, *args):
+    raw = git(repo, *args)
+    if not raw.endswith(b'\n') or raw.count(b'\n') != 1:
+        raise ValueError('unsupported Git path response')
+    return Path(os.fsdecode(raw[:-1])).resolve()
+
+
 def snapshot(repo):
+    if git_path(repo, 'rev-parse', '--show-toplevel') != repo.resolve():
+        raise ValueError('Git worktree redirects outside the selected checkout')
     head = git(repo, 'rev-parse', '--verify', 'HEAD').decode().strip()
     index = git(repo, 'ls-files', '--stage', '-z')
     if any(entry.startswith(b'160000 ') for entry in index.split(b'\0')):
@@ -319,7 +328,7 @@ def verify(report_path, repo, task, test_filters=None):
 
 
 def run(args, repo):
-    git_dir = Path(git(repo, 'rev-parse', '--absolute-git-dir').decode().strip())
+    git_dir = git_path(repo, 'rev-parse', '--absolute-git-dir')
     destination = (args.output_dir or git_dir / 'contribution-preflight').resolve()
     if destination.is_relative_to(repo) and not destination.is_relative_to(git_dir):
         raise ValueError('output directory must be outside working files')
@@ -395,7 +404,7 @@ def main():
     repo = args.repo.resolve()
     os.umask(0o077)
     try:
-        if Path(git(repo, 'rev-parse', '--show-toplevel').decode().strip()).resolve() != repo:
+        if git_path(repo, 'rev-parse', '--show-toplevel') != repo:
             raise ValueError('--repo must name the checkout root')
         if args.verify:
             filters = verify(args.verify.resolve(), repo, args.task, args.test_filter or None)

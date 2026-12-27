@@ -69,3 +69,9 @@ refuses verification rather than changing the Task command's environment.
 Verification binds the digest actually verified to the reloaded receipt's body
 and to the report, and compares its executable digest to the selected Task
 prerequisite. It cannot combine a verified receipt with another payload.
+
+Each snapshot resolves its effective checkout root before enumerating files and
+refuses redirects. Clean-commit checks follow that same snapshot policy while
+still rejecting hidden index flags. Git path responses preserve path bytes and
+trailing spaces; line-separated identities remain unsupported rather than being
+silently normalized to another path.

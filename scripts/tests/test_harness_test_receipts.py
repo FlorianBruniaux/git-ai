@@ -184,6 +184,7 @@ sys.exit(subprocess.run(['.git/tiny-tests',*sys.argv[1:]]).returncode)
             path, report = self.report(result)
             receipt, payload = self.receipt(path, report)
             self.assertEqual(payload['status'], 'passed')
+            self.assertTrue(payload['commit_clean'])
             self.assertEqual(self.run_preflight('--verify', str(path)).returncode, 0)
             pilot.import_preflight(self.root / 'preflight-import.sqlite', path, self.repo, Path(fixtures.TASK))
             current, gaps = {}, []
@@ -191,3 +192,60 @@ sys.exit(subprocess.run(['.git/tiny-tests',*sys.argv[1:]]).returncode)
                 {'exclude_roots': [str(self.root / 'excluded')]}, self.root / 'collected.sqlite', {}, current, gaps)
             self.assertFalse(gaps)
             self.assertIn(str(receipt), current)
+
+    def test_effective_worktree_redirect_is_refused_before_file_enumeration(self):
+        excluded = self.root / 'excluded'
+        excluded.mkdir()
+        self.git('config', 'core.worktree', str(excluded))
+        helper = pilot.preflight_module('effective_config')
+        original = helper.git
+        calls = []
+        def read(repo, *args):
+            calls.append(args[0])
+            return original(repo, *args)
+        helper.git = read
+        with mock.patch.object(pilot, 'preflight_module', return_value=helper):
+            with self.assertRaises((pilot.Refusal, ValueError)):
+                pilot.verification_context(self.repo, 'effective_config')
+        self.assertNotIn('ls-files', calls)
+
+    def test_unused_inert_policy_does_not_block_ignored_symlink(self):
+        ignore = self.root / 'ignore'
+        ignore.write_text('ignored-link\n')
+        config = self.root / 'global-git-config'
+        config.write_text('[core]\nexcludesFile = ' + str(ignore) + '\n')
+        self.env['GIT_CONFIG_GLOBAL'] = str(config)
+        outside = self.root / 'outside'
+        outside.write_text('synthetic outside file')
+        (self.repo / 'ignored-link').symlink_to(outside)
+        with mock.patch.dict(os.environ, {'GIT_CONFIG_GLOBAL': str(config)}):
+            result = self.run_preflight('--test-filter', 'positive')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            path, report = self.report(result)
+            receipt, _ = self.receipt(path, report)
+            current, gaps = {}, []
+            automation.reconcile_receipts({'id': 'fixture', 'path': str(self.repo), 'receipt_roots': []},
+                {'exclude_roots': [str(self.root / 'excluded')]}, self.root / 'collected.sqlite', {}, current, gaps)
+            self.assertFalse(gaps)
+            self.assertIn(str(receipt), current)
+
+    def test_malformed_policy_is_a_receipt_gap_not_an_abort(self):
+        result = self.run_preflight('--test-filter', 'positive')
+        path, report = self.report(result)
+        receipt, payload = self.receipt(path, report)
+        payload['snapshot_policy'] = []
+        receipt.write_text(json.dumps(payload))
+        gaps = []
+        automation.reconcile_receipts({'id': 'fixture', 'path': str(self.repo), 'receipt_roots': []},
+            {'exclude_roots': [str(self.root / 'excluded')]}, self.root / 'collected.sqlite', {}, {}, gaps)
+        self.assertTrue(gaps)
+
+    def test_preflight_discovery_preserves_gitdir_trailing_space(self):
+        admin = self.root / 'admin '
+        (self.repo / '.git').rename(admin)
+        (self.repo / '.git').write_text('gitdir: ' + str(admin) + '\n')
+        directory = admin / 'contribution-preflight/run-valid'
+        directory.mkdir(parents=True)
+        target = directory / 'test-03'
+        pilot.record_test(self.root / 'recorded.sqlite', self.repo, target, [str(admin / 'tiny-tests'), 'positive'])
+        self.assertIn(target / 'receipt.json', automation.preflight_receipts(self.repo, [self.root / 'excluded']))

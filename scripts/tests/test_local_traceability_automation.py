@@ -265,7 +265,7 @@ class AutomationTests(unittest.TestCase):
         with mock.patch.object(auto.pilot, 'verification_context', wraps=auto.pilot.verification_context) as context:
             result = self.cycle()
         self.assertEqual(result['reports']['30']['prs'][0]['validation_state'], 'verified_at_import')
-        self.assertEqual(context.call_count, 4)
+        self.assertEqual(context.call_count, 2)
 
     def test_scope_race_with_local_unparseable_remote_is_refused(self):
         original = auto.discover
