@@ -1,0 +1,33 @@
+scripts/contribution_preflight.py
+  s_1061bd99b6cd88::t_209848bd55dfd3 247-248,282,300,304-306,308,313
+scripts/local_traceability/pilot.py
+  s_1061bd99b6cd88::t_8c2a13b2bb41c4 30,191,194-200,204,530,532-533,543,589-590,604,642-643,654-655,657,668-669,672-674,699-702,724
+  s_1061bd99b6cd88::t_050eb5bf204bae 558
+scripts/tests/test_harness_test_receipts.py
+  s_1061bd99b6cd88::t_dc1c9926cc0891 188
+  s_1061bd99b6cd88::t_2dc2c4bc55873f 136-187,189-193
+docs/contribution-preflight.md
+  s_1061bd99b6cd88::t_7f31df9a82b30d 61-71
+scripts/tests/test_local_traceability_automation.py
+  s_1061bd99b6cd88::t_2b1e7f137295ab 268
+scripts/local_traceability/automation.py
+  s_1061bd99b6cd88::t_d91cd14a9f634a 326-327,338-341,343,352-354
+docs/local-traceability.md
+  s_1061bd99b6cd88::t_7f31df9a82b30d 313-319
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e090fc54db9a240139126d5ffbe1c59919f7dfb8",
+  "prompts": {},
+  "sessions": {
+    "s_1061bd99b6cd88": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a11fd9-f76a-79f3-aff4-452ef5fb952c",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Florian BRUNIAUX <florian@bruniaux.com>"
+    }
+  }
+}
