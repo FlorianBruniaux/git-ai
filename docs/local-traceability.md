@@ -229,12 +229,15 @@ Create a private JSON configuration (0600) outside project checkouts:
 }
 ```
 
-All paths must be canonical, absolute and free of symlink components. Excluded
+All paths must be canonical, absolute and free of symlink components. Local Git
+configuration includes and alternate object stores require separate qualification
+and are refused by this automation. Excluded
 roots are checked before repository collection. Only configured checkouts are
 read; there is no disk scan or automatic sibling-project discovery. Canonical
 GitHub remotes define exact allowed HTTPS/SSH aliases for SQL discovery.
 Sessions recorded against both allowed and other repositories are omitted
-whole, with an explicit gap. An empty selection never becomes an unrestricted
+whole, with an explicit gap. The usage adapter rechecks the allowed remotes in
+the same SQLite transaction as the counters, refusing a scope race. An empty selection never becomes an unrestricted
 source read. Metadata for nonmatching sessions is not retained.
 
 ```sh
@@ -251,16 +254,22 @@ Unloading the service stops scheduling; removing its plist does not erase the
 ledger. A nonblocking per-state lock prevents overlapping collectors.
 
 Each cycle discovers up to 500 sessions with recent usage, reads notes in fixed
-Git batches, retrieves up to 30 PRs from each configured GitHub repository and
+Git batches after checking gitdir/common-dir indirections, retrieves up to 30 PRs from each configured GitHub repository and
 checks their exact head SHA. PR commits and check pages must be complete within
 their finite limits. A changed head/base/state during observation is refused.
-One unavailable PR does not prevent its siblings from refreshing. Remote checks
+One unavailable PR does not prevent its siblings from refreshing. A larger PR
+page refreshes the 30 most recent records and reports the omitted coverage. Remote checks
 remain distinct from local executed tests. Checks retain provider run IDs,
 state and exact SHA; arbitrary names, PR bodies and conversations are not stored.
 
 Existing explicit `record-test` attempts are discovered from each receipt root
 at its top level or one child level. A root has a 100-entry cap. Collection
 verifies the receipt, code snapshot and complete log without running its command.
+Repository snapshots are shared across each receipt batch with a final drift
+check, so Git process counts do not grow with the number of receipts. Failed
+and blocked attempts are imported as non-passing evidence. A private receipt
+inventory invalidates previous positives when files disappear or become corrupt.
+Nonregular files, including FIFOs, are rejected with bounded nonblocking reads.
 Use `pilot.py record-test` with a **new** child directory under that root to
 capture a new local Rust test run. A test launched outside this recorder has no
 local receipt and remains unobserved, even if a remote CI check is green.

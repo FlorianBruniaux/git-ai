@@ -15,6 +15,7 @@ import re
 import selectors
 import signal
 import sqlite3
+import stat
 import subprocess
 import sys
 import tempfile
@@ -31,6 +32,32 @@ OWNER = Path(__file__).resolve().parents[1]
 
 class Refusal(Exception):
     """An incomplete/invalid input must not publish a new successful import."""
+
+
+def regular_bytes(path, limit):
+    """Bounded nonblocking read of one stable regular file, without symlinks."""
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    try:
+        before = os.fstat(fd)
+        if not stat.S_ISREG(before.st_mode) or before.st_size > limit:
+            raise Refusal('bounded regular file required')
+        blocks, size = [], 0
+        while True:
+            block = os.read(fd, min(65536, limit + 1 - size))
+            if not block:
+                break
+            blocks.append(block)
+            size += len(block)
+            if size > limit:
+                raise Refusal('file byte cap reached')
+        after = os.fstat(fd)
+        current = os.stat(path, follow_symlinks=False)
+        identity = lambda s: (s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns)
+        if identity(before) != identity(after) or identity(after) != identity(current):
+            raise Refusal('file changed while reading')
+        return b''.join(blocks)
+    finally:
+        os.close(fd)
 
 
 def encoded(value):
@@ -278,7 +305,7 @@ def readonly(path):
         c.close()
 
 
-def read_usage(path, source_id, selected, since, max_entries):
+def read_usage(path, source_id, selected, since, max_entries, allowed_remotes=None):
     if type(max_entries) is not int or not 1 <= max_entries <= 1000000:
         raise Refusal('entry cap must be 1..1000000')
     selected = [identifier(s) for s in selected]
@@ -331,6 +358,8 @@ def read_usage(path, source_id, selected, since, max_entries):
             entries.append(e)
     projected = []
     for (tool, sid), s in sessions.items():
+        if allowed_remotes is not None and (not s['remotes'] or not s['remotes'].issubset(allowed_remotes)):
+            raise Refusal('session repository scope changed during discovery')
         projected.append({'source': source_id, 'tool': tool, 'internal_id': sid,
                           'native_id': next(iter(s['native'])) if len(s['native']) == 1 else None,
                           'identity_state': 'single' if len(s['native']) == 1 else 'ambiguous_or_missing',
@@ -384,7 +413,7 @@ def put(c, kind, key, payload, now):
 
 
 def collect(ledger, source_db, source_id, repo, git='/usr/bin/git', selected=(),
-            since=None, max_entries=500000, max_commits=200):
+            since=None, max_entries=500000, max_commits=200, allowed_remotes=None):
     source_id = identifier(source_id)
     if Path(ledger).resolve() == Path(source_db).resolve():
         raise Refusal('source cannot be the output ledger')
@@ -392,7 +421,7 @@ def collect(ledger, source_db, source_id, repo, git='/usr/bin/git', selected=(),
     batch = digest([source_id,time.time_ns()])
     since = now - 30 * 86400 if since is None else integer(since)
     try:
-        sessions, entries = read_usage(source_db, source_id, selected, since, max_entries)
+        sessions, entries = read_usage(source_db, source_id, selected, since, max_entries, allowed_remotes)
         notes = read_notes(repo, git, max_commits)
     except (OSError, sqlite3.Error, UnicodeError, ValueError) as exc:
         raise Refusal('source observation failed; previous import retained') from exc
@@ -596,12 +625,16 @@ def record_test(ledger, repo, directory, command, scope='focused', timeout=300):
     return payload
 
 
-def verify_test(ledger, path, repo):
+def verification_context(repo):
+    return {'snapshot':preflight_module().snapshot(Path(repo).resolve()),
+            'family':digest(os.fsencode(str(repository_paths(repo)[0]))),
+            'clean':commit_is_clean(repo)}
+
+
+def verify_test(ledger, path, repo, allow_nonpassing=False, _context=None):
     """Recheck an explicitly selected receipt and local code; never run it."""
     path=Path(path)
-    if path.is_symlink() or path.stat().st_size>1024*1024:
-        raise Refusal('invalid explicit receipt file')
-    original=path.read_bytes()
+    original=regular_bytes(path,1024*1024)
     payload=strict_json(original)
     fields={'head','repo_family','snapshot','snapshot_after','scope','status','exit_code',
             'commit_clean','tests_passed','command_digest','executable_digest','log_digest',
@@ -633,24 +666,29 @@ def verify_test(ledger, path, repo):
         raise Refusal('receipt digest or type mismatch')
     try:
         module=preflight_module()
-        if payload['status']!='passed' or payload['snapshot']!=payload['snapshot_after']:
+        context=verification_context(repo) if _context is None else _context
+        nonpassing=allow_nonpassing and payload['status'] in ('failed','blocked','unknown','changed_during_test')
+        if not nonpassing and (payload['status']!='passed' or payload['snapshot']!=payload['snapshot_after']):
             raise Refusal('receipt is not a stable passing run')
-        if module.snapshot(Path(repo).resolve())!=payload['snapshot_after']:
+        if context['snapshot']!=payload['snapshot_after']:
             raise Refusal('tested code or configuration changed')
-        family=digest(os.fsencode(str(repository_paths(repo)[0])))
-        if family!=payload['repo_family']:
+        if context['family']!=payload['repo_family']:
             raise Refusal('receipt belongs to another repository family')
-        evidence=module.log_evidence(path.parent/'test.log',True)
-        if (evidence['status']!='passed' or evidence['sha256']!=payload['log_digest'] or
-                evidence['tests_passed']!=payload['tests_passed']):
-            raise Refusal('test log changed or incomplete')
-        if path.read_bytes()!=original:
+        if payload['status']=='blocked' and nonpassing:
+            if payload['exit_code'] is not None or payload['log_digest'] is not None or payload['tests_passed']:
+                raise Refusal('contradictory blocked attempt')
+        else:
+            evidence=module.log_evidence(path.parent/'test.log',True)
+            if ((not nonpassing and evidence['status']!='passed') or evidence['sha256']!=payload['log_digest'] or
+                    evidence['tests_passed']!=payload['tests_passed']):
+                raise Refusal('test log changed or incomplete')
+        if regular_bytes(path,1024*1024)!=original:
             raise Refusal('receipt changed during verification')
-        if payload['exit_code']!=0 or not payload['tests_passed']:
+        if not nonpassing and (payload['exit_code']!=0 or not payload['tests_passed']):
             raise Refusal('receipt lacks positive executed tests')
         # A declaration in a mutable file cannot promote dirty code to a commit.
-        payload['commit_clean']=payload['commit_clean'] and commit_is_clean(repo)
-        if module.snapshot(Path(repo).resolve())!=payload['snapshot_after']:
+        payload['commit_clean']=payload['commit_clean'] and context['clean']
+        if _context is None and verification_context(repo)!=context:
             raise Refusal('tested code changed during verification')
     except (Refusal,OSError,ValueError) as exc:
         with ledger_write(ledger) as c:
@@ -664,7 +702,7 @@ def verify_test(ledger, path, repo):
     payload['verified_at_ns']=time.time_ns()
     with ledger_write(ledger) as c:
         put(c,'validation',key,payload,int(time.time()))
-    return {'receipt_digest':key,'status':'verified_at_import','head':payload['head']}
+    return {'receipt_digest':key,'status':'imported_nonpassing' if nonpassing else 'verified_at_import','head':payload['head']}
 
 
 def sums(entries):

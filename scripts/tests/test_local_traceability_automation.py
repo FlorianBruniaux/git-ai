@@ -113,13 +113,9 @@ class AutomationTests(unittest.TestCase):
             with self.assertRaises(auto.pilot.Refusal):
                 self.cycle()
 
-    def test_receipt_symlink_and_network_truncation_are_gaps(self):
+    def test_receipt_symlink_is_a_gap(self):
         (self.receipts / 'receipt.json').symlink_to(self.root / 'excluded' / 'receipt.json')
-        def response(endpoint):
-            if endpoint.startswith('pulls?'):
-                return [{'number': x + 1} for x in range(100)]
-            return self.response(endpoint)
-        result = self.cycle(response)
+        result = self.cycle()
         self.assertEqual(result['status'], 'partial')
         self.assertTrue(result['gaps'])
 
@@ -172,3 +168,100 @@ class AutomationTests(unittest.TestCase):
             bad = self.cycle()
         self.assertEqual(bad['status'], 'partial')
         self.assertEqual(bad['reports']['30']['prs'][0]['validation_state'], 'not_passed')
+
+    def make_attempt(self, fail=False):
+        source = self.repo / '.git' / 'fixture.rs'
+        source.write_text('#[test] fn positive() { assert_eq!(2 + 2, 4); }\n')
+        binary = self.repo / '.git' / 'fixture-tests'
+        if not binary.exists():
+            subprocess.run([shutil.which('rustc'), '--test', str(source), '-o', str(binary)], check=True, capture_output=True)
+        if fail:
+            binary.write_text('#!/bin/sh\nexit 7\n')
+            binary.chmod(0o700)
+        target = self.receipts / ('failure' if fail else 'success')
+        auto.pilot.record_test(self.ledger, self.repo, target, [str(binary)])
+        return target
+
+    def test_new_failed_receipt_supersedes_old_success(self):
+        self.make_attempt()
+        self.cycle()
+        self.make_attempt(fail=True)
+        result = self.cycle()
+        self.assertEqual(result['reports']['30']['prs'][0]['validation_state'], 'not_passed')
+
+    def test_missing_or_corrupt_receipt_invalidates_current_success(self):
+        target = self.make_attempt()
+        self.cycle()
+        (target / 'receipt.json').write_text('broken JSON')
+        broken = self.cycle()
+        self.assertEqual(broken['reports']['30']['prs'][0]['validation_state'], 'not_passed')
+        (target / 'receipt.json').unlink()
+        missing = self.cycle()
+        self.assertEqual(missing['status'], 'partial')
+        self.assertEqual(missing['reports']['30']['prs'][0]['validation_state'], 'not_passed')
+
+    def test_excluded_gitdir_refuses_before_git_object_read(self):
+        outside = self.root / 'excluded'
+        outside.mkdir()
+        moved = outside / 'admin'
+        (self.repo / '.git').rename(moved)
+        (self.repo / '.git').write_text('gitdir: ' + str(moved) + '\n')
+        with mock.patch.object(auto.pilot, 'read_notes', side_effect=AssertionError('excluded Git read')):
+            result = self.cycle()
+        self.assertEqual(result['status'], 'partial')
+
+    def test_scope_is_rechecked_in_usage_transaction(self):
+        original = auto.discover
+        def race(cfg, since):
+            selected, mixed = original(cfg, since)
+            import sqlite3
+            with sqlite3.connect(self.source) as conn:
+                conn.execute('INSERT INTO tracked_files SELECT session_id,tool,external_session_id,NULL,?,0 FROM tracked_files', ('https://github.com/excluded/project',))
+            return selected, mixed
+        with mock.patch.object(auto, 'discover', side_effect=race):
+            result = self.cycle()
+        self.assertEqual(result['status'], 'partial')
+        self.assertEqual(result['reports']['30']['sessions'], [])
+
+    def test_pr_cap_keeps_refreshing_bounded_sample(self):
+        def response(endpoint):
+            if endpoint.startswith('pulls?'):
+                return [{'number': n} for n in range(1, 32)]
+            import re
+            match = re.match(r'pulls/(\d+)(.*)', endpoint)
+            if match:
+                data = self.response('pulls/7' + match[2])
+                if not match[2]:
+                    data['number'] = int(match[1])
+                return data
+            return self.response(endpoint)
+        result = self.cycle(response)
+        self.assertEqual(result['status'], 'partial')
+        self.assertEqual(result['prs_refreshed'], 30)
+
+    def test_fifo_receipt_refused_without_blocking(self):
+        import os
+        fifo = self.receipts / 'receipt.json'
+        os.mkfifo(fifo)
+        with mock.patch.object(Path, 'read_bytes', side_effect=AssertionError('unsafe blocking read')):
+            with self.assertRaises(auto.pilot.Refusal):
+                auto.pilot.verify_test(self.ledger, fifo, self.repo)
+
+    def test_usage_disappearing_is_a_gap_not_a_fresh_complete_cycle(self):
+        self.cycle()
+        import sqlite3
+        with sqlite3.connect(self.source) as conn:
+            conn.execute('DELETE FROM usage_entries')
+        result = self.cycle()
+        self.assertEqual(result['status'], 'partial')
+        self.assertEqual(result['reports']['30']['tokens']['total'], 100)
+
+    def test_receipt_batch_uses_constant_git_snapshots(self):
+        # Two receipts must share a before/after checkout verification pair.
+        self.make_attempt()
+        import shutil as fileops
+        fileops.copytree(self.receipts / 'success', self.receipts / 'copy')
+        with mock.patch.object(auto.pilot, 'verification_context', wraps=auto.pilot.verification_context) as context:
+            result = self.cycle()
+        self.assertEqual(result['reports']['30']['prs'][0]['validation_state'], 'verified_at_import')
+        self.assertEqual(context.call_count, 2)

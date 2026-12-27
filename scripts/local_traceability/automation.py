@@ -52,7 +52,7 @@ def load_config(path):
     path = checked_path(str(path))
     if path.stat().st_mode & 0o077 or path.stat().st_size > 65536:
         raise pilot.Refusal('configuration must be private and bounded')
-    cfg = pilot.strict_json(path.read_bytes())
+    cfg = pilot.strict_json(pilot.regular_bytes(path, 65536))
     fields = {'version', 'state_dir', 'source_db', 'source_id', 'days', 'interval_seconds',
               'github_cli', 'exclude_roots', 'github_repositories', 'projects'}
     if not isinstance(cfg, dict) or set(cfg) != fields or cfg['version'] != 1:
@@ -133,7 +133,7 @@ def cycle_lock(cfg):
         binding = state / 'scope.json'
         identity = pilot.digest(cfg)
         if binding.exists():
-            if binding.is_symlink() or pilot.strict_json(binding.read_bytes()) != {'digest': identity}:
+            if pilot.strict_json(pilot.regular_bytes(binding, 4096)) != {'digest': identity}:
                 raise pilot.Refusal('configuration changed; select a new state directory')
         else:
             if (state / 'ledger.sqlite').exists():
@@ -166,6 +166,37 @@ def discover(cfg, since):
     return [sid for sid in candidates if sid not in mixed], len(mixed)
 
 
+def checked_repository(path, excludes):
+    """Resolve Git administration pointers before spawning any Git reader."""
+    repo = checked_path(path, excludes)
+    entry = checked_path(str(repo / '.git'), excludes)
+    if entry.is_dir():
+        gitdir = entry
+    else:
+        text = os.fsdecode(pilot.regular_bytes(entry, 4096)).rstrip('\n')
+        if not text.startswith('gitdir: ') or '\n' in text:
+            raise pilot.Refusal('unsupported Git directory pointer')
+        value = Path(text[8:])
+        gitdir = checked_path(str(value if value.is_absolute() else repo / value), excludes)
+    common = gitdir
+    pointer = checked_path(str(gitdir / 'commondir'), excludes, exists=False)
+    if pointer.exists():
+        value = os.fsdecode(pilot.regular_bytes(pointer, 4096)).rstrip('\n')
+        if not value or '\n' in value:
+            raise pilot.Refusal('unsupported common directory pointer')
+        value = Path(value)
+        common = checked_path(str(value if value.is_absolute() else gitdir / value), excludes)
+    # These can redirect Git reads beyond checked administration roots.
+    for config in (gitdir / 'config.worktree', common / 'config'):
+        config = checked_path(str(config), excludes, exists=False)
+        if config.exists() and re.search(rb'(?im)^\s*\[\s*include(?:if)?\b', pilot.regular_bytes(config, 1024 * 1024)):
+            raise pilot.Refusal('local Git configuration includes require explicit qualification')
+    alternates = checked_path(str(common / 'objects/info/alternates'), excludes, exists=False)
+    if alternates.exists() and pilot.regular_bytes(alternates, 65536).strip():
+        raise pilot.Refusal('alternate object roots require explicit qualification')
+    return repo
+
+
 def github_api(cli, repository, endpoint):
     # Fixed public GitHub hostname and read-only GET. gh manages existing auth;
     # credentials and arbitrary response bodies are never persisted here.
@@ -182,9 +213,11 @@ def observe_prs(cfg, ledger, gaps):
         try:
             # One bounded recent page; report truncation rather than claiming all PRs.
             page = github_api(cfg['github_cli'], repository, 'pulls?state=all&sort=updated&direction=desc&per_page=100')
-            if not isinstance(page, list) or len(page) > MAX_PRS:
+            if not isinstance(page, list) or len(page) > 100:
                 raise pilot.Refusal('PR discovery cap reached')
-            numbers = [x['number'] for x in page]
+            if len(page) > MAX_PRS:
+                gaps.append({'stage': 'github', 'repository': repository, 'state': 'recent_pr_sample_capped'})
+            numbers = [x['number'] for x in page[:MAX_PRS]]
         except (pilot.Refusal, OSError, KeyError, TypeError, ValueError):
             gaps.append({'stage': 'github', 'repository': repository, 'state': 'discovery_unavailable_or_capped'})
             continue
@@ -193,6 +226,8 @@ def observe_prs(cfg, ledger, gaps):
                 if type(number) is not int or number < 1:
                     raise pilot.Refusal('invalid PR number')
                 p = github_api(cfg['github_cli'], repository, f'pulls/{number}')
+                if p['number'] != number:
+                    raise pilot.Refusal('API PR identity mismatch')
                 commits = github_api(cfg['github_cli'], repository, f'pulls/{number}/commits?per_page=100')
                 if not isinstance(commits, list) or len(commits) >= 100 or len(commits) != p['commits']:
                     raise pilot.Refusal('incomplete PR commit page')
@@ -238,6 +273,52 @@ def receipt_paths(root):
     return entries
 
 
+def invalidate(ledger, key):
+    with pilot.ledger_write(ledger) as conn:
+        old = conn.execute("SELECT payload FROM facts WHERE kind='validation' AND key=?", (key,)).fetchone()
+        if old:
+            payload = pilot.strict_json(old[0])
+            payload['status'] = 'invalidated'
+            pilot.put(conn, 'validation', key, payload, int(time.time()))
+
+
+def reconcile_receipts(project, cfg, ledger, previous, current, gaps):
+    keys, seen = [], set()
+    excludes = [Path(p) for p in cfg['exclude_roots']]
+    try:
+        context = pilot.verification_context(Path(project['path']))
+        for root in project['receipt_roots']:
+            root = checked_path(root, excludes, exists=False)
+            if not root.exists():
+                gaps.append({'stage': 'tests', 'project': project['id'], 'state': 'receipt_root_unavailable'})
+            for receipt in receipt_paths(root):
+                location = str(receipt)
+                seen.add(location)
+                try:
+                    checked_path(location, excludes)
+                    result = pilot.verify_test(ledger, receipt, Path(project['path']),
+                                               allow_nonpassing=True, _context=context)
+                    key = result['receipt_digest']
+                    keys.append(key)
+                    current[location] = {'project': project['id'], 'digest': key}
+                except (pilot.Refusal, OSError, ValueError):
+                    if location in previous:
+                        current[location] = previous[location]
+                        invalidate(ledger, previous[location]['digest'])
+                    gaps.append({'stage': 'tests', 'project': project['id'], 'state': 'receipt_not_verified'})
+        if pilot.verification_context(Path(project['path'])) != context:
+            raise pilot.Refusal('checkout changed during receipt batch')
+    except (pilot.Refusal, OSError, ValueError):
+        for key in keys:
+            invalidate(ledger, key)
+        gaps.append({'stage': 'tests', 'project': project['id'], 'state': 'receipt_batch_unavailable_or_changed'})
+    for location, record in previous.items():
+        if record['project'] == project['id'] and location not in seen:
+            invalidate(ledger, record['digest'])
+            current[location] = record
+            gaps.append({'stage': 'tests', 'project': project['id'], 'state': 'expected_receipt_missing'})
+
+
 def run_once(path):
     cfg = load_config(path)
     with cycle_lock(cfg) as state:
@@ -245,6 +326,11 @@ def run_once(path):
         with pilot.ledger_write(ledger):
             pass
         gaps = []
+        inventory = state / 'receipts.json'
+        previous = pilot.strict_json(pilot.regular_bytes(inventory, 8 * 1024 * 1024)) if inventory.exists() else {}
+        if not isinstance(previous, dict) or any(set(x) != {'project', 'digest'} for x in previous.values()):
+            raise pilot.Refusal('invalid receipt inventory')
+        current = {}
         since = int(time.time()) - cfg['days'] * 86400
         selected, mixed = [], 0
         discovery_ok = False
@@ -255,16 +341,23 @@ def run_once(path):
                 gaps.append({'stage': 'sessions', 'state': 'mixed_scope_omitted', 'count': mixed})
         except (pilot.Refusal, OSError, ValueError, sqlite3.Error):
             gaps.append({'stage': 'sessions', 'state': 'unavailable_or_capped'})
+        if discovery_ok and not selected:
+            with pilot.readonly(ledger) as conn:
+                retained = any(pilot.strict_json(row[0])['timestamp'] >= since for row in conn.execute("SELECT payload FROM facts WHERE kind='usage'"))
+            if retained:
+                gaps.append({'stage': 'sessions', 'state': 'previous_usage_no_longer_discovered'})
         for project in cfg['projects']:
             try:
                 # Refuse a stale/misdirected checkout before importing source data.
-                notes = pilot.read_notes(Path(project['path']), '/usr/bin/git', 200)
+                repo = checked_repository(project['path'], [Path(p) for p in cfg['exclude_roots']])
+                notes = pilot.read_notes(repo, '/usr/bin/git', 200)
                 allowed = {pilot.remote_key(x) for x in project['remotes']}
                 if not allowed.intersection(notes['remotes']):
                     raise pilot.Refusal('configured checkout remote changed')
                 if selected:
                     pilot.collect(ledger, cfg['source_db'], cfg['source_id'], Path(project['path']),
-                                  selected=selected, since=since, max_commits=200)
+                                  selected=selected, since=since, max_commits=200,
+                                  allowed_remotes={pilot.remote_key(url) for p in cfg['projects'] for url in p['remotes']})
                 else:
                     # collect(selected=[]) means unrestricted in the original CLI.
                     # Import only Git metadata instead, never broaden an empty selection.
@@ -275,15 +368,14 @@ def run_once(path):
                         pilot.put(conn, 'repository', notes['worktree'], {k: v for k, v in notes.items() if k != 'commits'}, int(time.time()))
                 if notes['history_capped']:
                     gaps.append({'stage': 'history', 'project': project['id'], 'state': 'capped'})
-                for root in project['receipt_roots']:
-                    for receipt in receipt_paths(checked_path(root, [Path(p) for p in cfg['exclude_roots']], exists=False)):
-                        try:
-                            checked_path(str(receipt), [Path(p) for p in cfg['exclude_roots']])
-                            pilot.verify_test(ledger, receipt, Path(project['path']))
-                        except (pilot.Refusal, OSError, ValueError, sqlite3.Error):
-                            gaps.append({'stage': 'tests', 'project': project['id'], 'state': 'receipt_not_verified'})
+                reconcile_receipts(project, cfg, ledger, previous, current, gaps)
             except (pilot.Refusal, OSError, ValueError, sqlite3.Error):
                 gaps.append({'stage': 'project', 'project': project['id'], 'state': 'unavailable_or_changed'})
+                for location, record in previous.items():
+                    if record['project'] == project['id']:
+                        invalidate(ledger, record['digest'])
+                        current[location] = record
+        atomic_json(inventory, current)
         observed = observe_prs(cfg, ledger, gaps)
         result = {'schema': 1, 'observed_at': int(time.time()), 'status': 'partial' if gaps else 'complete',
                   'scope': 'explicit_repositories_only', 'discovery': {'sessions': len(selected),
