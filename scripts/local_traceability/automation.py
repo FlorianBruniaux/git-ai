@@ -278,6 +278,39 @@ def receipt_paths(root):
     return entries
 
 
+def preflight_receipts(repo, excludes):
+    """Only the declared checkout's standard harness directory, never disk discovery."""
+    repo = checked_repository(str(repo), excludes)
+    raw = pilot.git_read(repo, ['rev-parse', '--absolute-git-dir'])
+    if not raw.endswith(b'\n') or raw.count(b'\n') != 1:
+        raise pilot.Refusal('unsupported Git directory path')
+    gitdir = checked_path(os.fsdecode(raw[:-1]), excludes)
+    root = checked_path(str(gitdir / 'contribution-preflight'), excludes, exists=False)
+    if not root.exists():
+        return []
+    receipts = []
+    for i, run in enumerate(root.iterdir()):
+        if i >= MAX_RECEIPTS:
+            raise pilot.Refusal('preflight run cap reached')
+        if not run.name.startswith('run-'):
+            continue
+        run = checked_path(str(run), excludes)
+        if not run.is_dir():
+            raise pilot.Refusal('preflight run must be a regular directory')
+        for n, child in enumerate(run.iterdir()):
+            if n >= MAX_RECEIPTS * 2 + 10:
+                raise pilot.Refusal('preflight step cap reached')
+            if not re.fullmatch(r'test-[0-9]{2,4}', child.name):
+                continue
+            child = checked_path(str(child), excludes)
+            receipt = checked_path(str(child / 'receipt.json'), excludes, exists=False)
+            if receipt.exists():
+                receipts.append(receipt)
+                if len(receipts) > MAX_RECEIPTS:
+                    raise pilot.Refusal('preflight receipt cap reached')
+    return receipts
+
+
 def invalidate(ledger, key):
     with pilot.ledger_write(ledger) as conn:
         old = conn.execute("SELECT payload FROM facts WHERE kind='validation' AND key=?", (key,)).fetchone()
@@ -291,28 +324,48 @@ def reconcile_receipts(project, cfg, ledger, previous, current, gaps):
     keys, seen = [], set()
     excludes = [Path(p) for p in cfg['exclude_roots']]
     try:
-        context = pilot.verification_context(Path(project['path']))
+        paths = preflight_receipts(Path(project['path']), excludes)
         for root in project['receipt_roots']:
             root = checked_path(root, excludes, exists=False)
             if not root.exists():
                 gaps.append({'stage': 'tests', 'project': project['id'], 'state': 'receipt_root_unavailable'})
-            for receipt in receipt_paths(root):
-                location = str(receipt)
-                seen.add(location)
-                try:
-                    checked_path(location, excludes)
-                    result = pilot.verify_test(ledger, receipt, Path(project['path']),
-                                               allow_nonpassing=True, _context=context)
-                    key = result['receipt_digest']
-                    keys.append(key)
-                    current[location] = {'project': project['id'], 'digest': key}
-                except (pilot.Refusal, OSError, ValueError):
-                    if location in previous:
-                        current[location] = previous[location]
-                        invalidate(ledger, previous[location]['digest'])
-                    gaps.append({'stage': 'tests', 'project': project['id'], 'state': 'receipt_not_verified'})
-        if pilot.verification_context(Path(project['path'])) != context:
-            raise pilot.Refusal('checkout changed during receipt batch')
+            paths.extend(receipt_paths(root))
+        candidates = []
+
+        def unverified(location):
+            if location in previous:
+                current[location] = previous[location]
+                invalidate(ledger, previous[location]['digest'])
+            gaps.append({'stage': 'tests', 'project': project['id'], 'state': 'receipt_not_verified'})
+
+        for receipt in dict.fromkeys(paths):
+            location = str(receipt)
+            seen.add(location)
+            try:
+                checked_path(location, excludes)
+                payload = pilot.strict_json(pilot.regular_bytes(receipt,1024*1024))
+                policy = payload.get('snapshot_policy','inert') if isinstance(payload,dict) else None
+                if policy not in pilot.SNAPSHOT_POLICIES:
+                    raise pilot.Refusal('unknown receipt snapshot policy')
+                candidates.append((receipt, policy))
+            except (pilot.Refusal, OSError, ValueError):
+                unverified(location)
+        needed = {policy for _, policy in candidates}
+        contexts = {policy:pilot.verification_context(Path(project['path']),policy)
+                    for policy in pilot.SNAPSHOT_POLICIES if policy in needed}
+        for receipt, policy in candidates:
+            location = str(receipt)
+            try:
+                result = pilot.verify_test(ledger, receipt, Path(project['path']),
+                                           allow_nonpassing=True, _context=contexts[policy])
+                key = result['receipt_digest']
+                keys.append(key)
+                current[location] = {'project': project['id'], 'digest': key}
+            except (pilot.Refusal, OSError, ValueError):
+                unverified(location)
+        for policy,context in contexts.items():
+            if pilot.verification_context(Path(project['path']),policy) != context:
+                raise pilot.Refusal('checkout changed during receipt batch')
     except (pilot.Refusal, OSError, ValueError):
         for key in keys:
             invalidate(ledger, key)

@@ -295,3 +295,31 @@ with historical amounts preserved separately as `retained_recorded_tokens`.
 PR allocations receive the same uncertainty marker until source reconciliation.
 Raw conversations, free-form source errors and account credentials are not copied
 into the ledger. Test logs remain private at their existing receipt locations.
+
+### Harness-generated receipts
+
+The contribution preflight automatically records each actual Task test step
+through `record-test`'s owning-harness executor. The executor preserves Task's
+existing environment and output/deadline handling; it is an internal callable,
+never a command loaded from a receipt. Test output is copied with a bounded,
+regular-file read and checked against the preflight log digest.
+
+For declared projects only, the collector also derives the checkout's own Git
+administration directory and observes its standard contribution-preflight
+layout. There are at most 100 run entries, 210 entries per run and 100 discovered
+receipts per checkout per cycle. An exceeded cap remains a gap. This discovery
+shares the existing receipt verification batch and never executes tests. It
+requires no machine configuration change and does not enroll sibling worktrees.
+
+Receipts may declare the bounded `effective_config` snapshot policy used by the
+owning preflight. Existing receipts without that field remain `inert`. A batch
+builds and rechecks at most two policy contexts, independent of receipt count;
+an imported receipt cannot choose an executable or arbitrary snapshot callback.
+Current configuration still has to match the recorded snapshot. No configuration
+or ignore file is written by selecting this policy.
+
+Policy contexts are created only for policies present in the bounded receipt
+inventory. An unused policy cannot block valid receipts. Malformed policy values
+remain receipt gaps rather than aborting a cycle. Every effective snapshot and
+its clean-state check resolve and validate the selected checkout root before
+file enumeration.

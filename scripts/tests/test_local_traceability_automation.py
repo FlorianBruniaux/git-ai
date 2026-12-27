@@ -27,9 +27,12 @@ class AutomationTests(unittest.TestCase):
         self.receipts = self.root / 'receipts'
         self.receipts.mkdir()
         self.config_path = self.root / 'config.json'
+        github_cli = self.root / 'github-cli'
+        github_cli.write_text('#!/bin/sh\nexit 1\n')
+        github_cli.chmod(0o700)
         self.config = {'version': 1, 'state_dir': str(self.state),
                        'source_db': str(self.source), 'source_id': 'fixture-profile',
-                       'days': 30, 'interval_seconds': 300, 'github_cli': '/usr/bin/false',
+                       'days': 30, 'interval_seconds': 300, 'github_cli': str(github_cli),
                        'exclude_roots': [str(self.root / 'excluded')],
                        'github_repositories': ['fixture/project'],
                        'projects': [{'id': 'fixture', 'path': str(self.repo),
