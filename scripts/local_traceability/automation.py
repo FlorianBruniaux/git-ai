@@ -470,12 +470,19 @@ def run_once(path):
         return result
 
 
-def launchagent(cfg, config_path):
-    state = Path(cfg['state_dir'])
-    return {'Label': LABEL, 'ProgramArguments': [str(Path(sys.executable).resolve()), '-B',
-            str(Path(__file__).resolve()), 'run', '--config', str(Path(config_path).resolve())],
+def launchagent(cfg, config_path, *, runtime=None, python=None, policy=None, log_dir=None):
+    state = Path(log_dir or cfg['state_dir'])
+    script = Path(runtime) / 'scripts/local_traceability/automation.py' if runtime else Path(__file__).resolve()
+    argv = [str(Path(python or sys.executable).resolve()), '-B',
+            str(script), 'run', '--config', str(Path(config_path).resolve())]
+    if policy:
+        argv = ['/usr/bin/sandbox-exec', '-f', str(policy), *argv]
+    return {'Label': LABEL, 'ProgramArguments': argv,
             'RunAtLoad': True, 'StartInterval': cfg['interval_seconds'], 'ThrottleInterval': 60,
-            'ProcessType': 'Background', 'Umask': 0o077,
+            'ProcessType': 'Standard', 'Umask': 0o077,
+            'WorkingDirectory': str(Path(runtime) if runtime else script.parents[2]),
+            'EnvironmentVariables': {'GIT_TRACE2': '0', 'GIT_TRACE2_EVENT': '0',
+                                     'GIT_TRACE2_PERF': '0', 'PATH': '/usr/bin:/bin:/usr/sbin:/sbin'},
             'StandardOutPath': str(state / 'scheduler.stdout.log'),
             'StandardErrorPath': str(state / 'scheduler.stderr.log')}
 

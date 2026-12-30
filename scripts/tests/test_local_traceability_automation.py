@@ -132,6 +132,7 @@ class AutomationTests(unittest.TestCase):
         cfg = auto.load_config(self.config_path)
         p = auto.launchagent(cfg, self.config_path)
         self.assertEqual(p['StartInterval'], 300)
+        self.assertEqual(p['ProcessType'], 'Standard')
         self.assertIn('run', p['ProgramArguments'])
         self.assertNotIn('sh', p['ProgramArguments'])
         self.assertNotIn('WatchPaths', p)
