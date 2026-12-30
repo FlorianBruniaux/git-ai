@@ -255,6 +255,75 @@ checkout and Python executable available while the service is installed.
 Unloading the service stops scheduling; removing its plist does not erase the
 ledger. A nonblocking per-state lock prevents overlapping collectors.
 
+### Reproducible durable macOS installation
+
+For a collector that must outlive a development worktree, use the separate
+installation preparer. It copies only the collector, receipt verifier and
+installation helper into a content-addressed runtime. It does not clone,
+fetch, install clients, change hooks, execute tests or load a service.
+
+Use a private installation root, for example
+`~/Library/Application Support/git-ai-traceability`, with:
+
+- `config.json` (0600), using the explicit configuration schema above;
+- `checkouts/<project>`: independent local clones with their own `.git`
+  directories, no Git alternates, no shared targets and no symlink paths;
+- `states/<scope>`: the configured ledger/report directory, with explicit
+  receipt roots beneath it;
+- `collector-boundary.sb`: the existing, separately reviewed macOS policy.
+  The helper preserves and fingerprints it rather than inventing a policy.
+
+Keep the configured Python, GitHub CLI and source usage database available.
+The helper fingerprints Python, Git and the GitHub CLI, but does not vendor
+their dependencies, auth, the source database or the policy's meaning. A tool
+upgrade requires a fresh prepared bundle. This is reproducibility of the
+declared collector installation, not provisioning of an empty machine.
+
+```sh
+python3.11 -B scripts/local_traceability/installation.py prepare \
+  --root "$HOME/Library/Application Support/git-ai-traceability"
+# Use the exact manifest path printed above.
+python3.11 -B scripts/local_traceability/installation.py verify \
+  --manifest /absolute/root/installations/IDENTITY/manifest.json
+```
+
+Preparation is inert and repeatable: identical inputs select the same
+`releases/<code-digest>` and `installations/<bundle-digest>`. Existing changed
+files are refused, never overwritten. The manifest binds runtime files,
+configuration, policy, selected tools and the complete generated plist.
+Verification uses bounded reads and rejects extra importable runtime files.
+The copied installation helper can verify its own manifest without the source
+checkout. Keep old runtimes while they are referenced by an active plist.
+Unpublished staging files live separately under `staging/`; a killed
+preparation can leave one there without blocking an identical preparation.
+They are retained, never purged automatically. Shared `commondir` metadata is
+refused even when the checkout has a real `.git` directory.
+
+The prepared plist runs that durable runtime under the existing policy with
+`ProcessType=Standard`, `RunAtLoad`, the configured `StartInterval`, a private
+umask and fixed trace-disabled environment. `Background` was observed to
+throttle this bounded local workload into refusals; Standard changes the
+scheduling class, not collection budgets or tests. Logs have the stable
+`<root>/state/scheduler.{stdout,stderr}.log` paths even when scope changes.
+
+Activation remains an explicit coordinator operation: verify the manifest
+and `plutil -lint` the candidate, compare the current service/plist identity,
+stop only this owned user service, preserve its plist, recheck its preimage,
+then atomically install the candidate and bootstrap the same label. Do not
+copy a running ledger or modify global agent hooks. Verify the loaded argv,
+policy, Standard class and subsequent report before calling activation good.
+No step authorizes a merge or enrollment of another repository.
+
+For interruption qualification, the disposable regressions kill a real
+collector after receipt invalidation and before report publication. They
+check lock release, the unchanged last completed report, reverified receipts,
+exact joins and unchanged usage after repeated recovery. Offline recovery
+retains old check timestamps until a successful refresh. These are process
+interruption proofs, not power-loss, reboot, sleep or continuous-monitoring
+proofs. On the real service, record whether a cycle came from RunAtLoad, an
+explicit restart or the periodic timer, and compare the exact PR heads,
+check IDs and token counters after recovery.
+
 Each cycle discovers up to 500 sessions with recent usage, reads notes in fixed
 Git batches after checking gitdir/common-dir indirections, retrieves up to 30 PRs from each configured GitHub repository and
 checks their exact head SHA. PR commits and check pages must be complete within
